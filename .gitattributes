@@ -1,0 +1,2 @@
+# Vendored BMAD skills: keep byte-exact as installed
+.claude/skills/** -text
