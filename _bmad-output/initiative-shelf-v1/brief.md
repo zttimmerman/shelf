@@ -2,85 +2,125 @@
 title: "Shelf — Product Brief"
 template: brief
 version: 1.4.0
-status: draft
+status: final
 created: "2026-12-05"
-updated: "2026-12-05"
+updated: "2026-12-21"
 ---
 
 # Shelf — Product Brief
 
-> Working name. The draft comes from the initial design discussion. It needs a pass with the Analyst before the PRD.
+> Working name. Validated with the author and ready for the PRD.
 
 ## Executive summary
 
-Shelf is a self-hosted web file browser for servers. You put a single binary on a Linux box, point it at one or more directories, and trusted people can browse, download, upload and share files from a browser, with login handled by your existing identity provider (Pocket ID passkeys by default).
+Shelf is a self-hosted web file browser for browsing, viewing and managing files on a home server. It replaces filebrowser, which the author runs on Unraid and which no longer gets security fixes. The main job is opening a folder on a phone or laptop and looking at what's in it: photos, video, audio and text.
 
-It is meant to be a smaller, safer alternative to filebrowser. Filebrowser does the job, but it carries features that give a large attack surface: a built-in command runner, hand-written path handling, user content served from the app's own origin, insecure default credentials, and a heavy single-page app. Shelf deliberately does less. It confines every filesystem operation to its root at the kernel level (Go `os.Root` plus Landlock), has no way to run commands, delegates authentication to OIDC, and serves user content so it cannot run as script in the app.
+v1 is one container on Unraid 7, reached over Tailscale, which also handles sign-in. Shelf confines all file access to the folders it is given, cannot run other programs, and keeps user files on a separate hostname from the signed-in UI.
 
-v1 covers the core job and nothing more: browsing, downloading, resumable uploads, rename/move/trash, signed share links, and an audit log, with permissions mapped from identity-provider groups.
+It is a personal tool first, built so it can be distributed if it proves itself. OIDC login, with Pocket ID as the reference provider, comes before any wider release.
 
 ## Problem
 
-Self-hosters and small teams often need browser access to files on a server: media libraries, backups, project drops, sharing a file with family or a client. The options today:
+The author runs filebrowser in Docker on an Unraid homelab, for themselves and anyone else with admin access to the server. It is now end of life. Its single maintainer declared it maintenance-only in March 2026 and [archived the repo](https://github.com/filebrowser/filebrowser) on 2026-09-01, with no further security fixes ([maintainer's post](https://hacdias.com/2026/07/28/filebrowser/)). The status quo is therefore an unpatched file server, or a migration.
 
-- **filebrowser**: popular and convenient, but its feature set is broad (command runner and hooks, in-browser editing, many storage options), its security history includes issues of the kinds we're designing against, and it runs a large SPA on a key-value database.
-- **Nextcloud-style suites**: far more than needed; heavy to run and secure.
-- **SFTP/SMB**: secure enough, but not usable from a phone browser or by non-technical people, and sharing is awkward.
+filebrowser's failures came from its design more than from one-off mistakes. Of its 62 published [security advisories](https://github.com/filebrowser/filebrowser/security/advisories), most from 2026, the approximate split is:
 
-The cost today is exposing a large, root-adjacent attack surface to the internet just to share some files, or not sharing at all.
+| Class | Advisories | Design cause |
+|---|---|---|
+| Command execution (runner, auth hook), including a critical pre-auth RCE | ~10 | A feature that runs commands |
+| Path traversal / access-rule bypass | ~11 | Hand-written path checks |
+| Symlink escape | ~5 | No kernel- or `openat`-level confinement |
+| Auth / session (JWT revocation, proxy-header forgery, signup privilege) | ~14 | Home-grown auth and stateless tokens |
+| Stored XSS | ~3 | User content served from the app origin |
+
+The maintainer marked two classes, the command runner and session revocation, as "will not be fixed."
+
+**Alternatives, not yet evaluated hands-on** (as of 2026-12-05):
+- **FileBrowser Quantum**: the de facto successor. It has native OIDC and no command runner, but it has 53 advisories in 2026, including repeated symlink escapes and a traversal-to-delete through public shares.
+- **SFTPGo**: native OIDC and share links, but it is DB-backed, multi-protocol and AGPL.
+- **copyparty**: no native OIDC (proxy headers only).
+- **dufs / miniserve**: no OIDC and no share links.
+- **Nextcloud-style suites**: far more than needed.
+- **SFTP/SMB**: unusable for non-technical people on a phone.
+
+**Why build rather than adopt.** Shelf starts as a personal tool. The author prefers a custom build whose design removes these bug classes structurally, and is built so it can be distributed if it works. The alternatives have not been ruled out. Any public claim that Shelf is safer than Quantum has to be earned with evidence; it cannot be assumed.
 
 ## Solution
 
-A single static Go binary with its assets embedded, configured by one TOML file and run under a hardened systemd unit or as a minimal container.
+A single static Go binary with its assets embedded and one TOML config file, shipped as a **container image for Unraid 7**. A docker-compose stack covers local development.
 
-- **Experience:** open `files.example.com`, sign in with a passkey through Pocket ID, see the directories your groups allow, and browse, download, upload, rename, move to trash, or create an expiring share link. Pages are server-rendered and fast, and work on a phone.
-- **Security model:** described in `threat-model.md` and enforced by `docs/security-invariants.md`. In short: confined filesystem, no command execution, delegated authentication, deny-by-default permissions, user content isolated from the app origin, everything audited.
+- **Viewing comes first:** open Shelf on a phone or laptop, browse folders with thumbnails, view images, play video and audio with seeking, and preview text, all without downloading the file first. Uploading, downloading, renaming, moving and trashing are there too. Pages are server-rendered and must work well on a phone.
+- **Tailscale handles access and sign-in in v1:** Tailscale Serve provides the hostname and HTTPS, and tells Shelf which Tailscale account is connecting. Shelf admits only the accounts listed in its config, and accepts identity headers only from the Tailscale proxy (INV-10). No custom domain, separate reverse proxy or login server is needed.
+- **Two hostnames:** the UI is on one and file bytes are served from the other through short-lived signed URLs, so a malicious file can't reach the session or the UI (INV-05). An install with one hostname works, but is download-only.
+- **Thumbnails without running programs:** the server makes JPEG, PNG and GIF thumbnails in pure Go, size-limited and cached. Video tiles show a first frame decoded by the browser. Other formats get an icon.
+- **Video plays in the web UI where possible:** formats the browser supports are streamed as they are. For others, such as many MKVs, ffmpeg compiled to WebAssembly runs in a sandbox inside Shelf. It repackages the video and converts unsupported audio, and can reach only the file it is handed. It starts no other program (INV-02) and needs a dependency ADR (INV-15). Video that would need full conversion is download-only in v1.
+- **iPhone photos (HEIC):** Safari can show them directly. For other browsers, the same sandbox converts them.
+
+**If the sandbox proves too slow or unsafe,** v1 plays only what the browser supports and offers the rest as downloads. See [Open questions](#open-questions).
+
+The security model is in [threat-model.md](threat-model.md) and [security-invariants.md](../../docs/security-invariants.md).
 
 ## What makes it different
 
-- **Security comes from how it's built, not from discipline.** Path traversal is prevented by the kernel-backed `os.Root` and Landlock, not by string checks. Lint rules make unsafe file and process APIs fail CI.
-- **Less code.** No command runner, no archive extraction, no database in v1, no SPA build chain. Fewer features means fewer CVEs.
-- **No passwords.** Login is OIDC with passkeys through Pocket ID by default; any OIDC provider or a trusted forward-auth proxy also works.
-- **Light enough for a Raspberry Pi** (targets below).
+- **Security comes from the design.** File access is confined by Go's `os.Root`, with Landlock as a second, kernel-enforced layer where the host supports it. A check on the author's Unraid server (kernel 6.12.54) found Landlock unavailable inside a container, so v1 there relies on `os.Root` and on mounting only the folders Shelf needs. Lint rules make unsafe file and process APIs fail CI.
+- **User files are kept away from the login session.** They open on a separate hostname, so a malicious file can't act as the signed-in user.
+- **Sessions can be revoked.** They live on the server, unlike filebrowser's stateless tokens.
+- **Less code.** No command runner, archive extraction, database or SPA build chain. The thesis is that fewer features leave fewer places for bugs.
+- **No passwords in Shelf.** Tailscale handles sign-in for v1; OIDC follows before any wider release.
+
+FileBrowser Quantum has no command runner either, so that alone doesn't set Shelf apart from it.
 
 ## Who it serves
 
-- **Primary:** a self-hoster or homelab operator with one or more Linux servers who already runs (or is happy to run) Pocket ID or another OIDC provider behind Caddy or Traefik. They want family or friends to reach a media or documents folder without opening SSH, and they care about what's exposed to the internet.
-- **Secondary:** small teams or freelancers sharing project drops with clients via expiring links.
-- **Not for:** organizations that need document collaboration, office editing, sync clients, or multi-tenant SaaS hosting.
+- **Primary, v1:** the author, a homelab operator running Docker on Unraid, plus anyone else with admin access to that server. They want to reach, view and manage files from a browser without running software that no longer gets security fixes. They already use Tailscale and don't run a login server.
+- **Later, if v1 works:** other self-hosters with a similar setup, including those who want to give family or clients limited access.
+- **Not for:** organizations that need document collaboration, office editing, sync clients or multi-tenant hosting.
 
 ## Success criteria
 
-v1 targets, to be confirmed in the PRD:
+- **It replaces filebrowser:** the author uses only Shelf for 30 days, then removes the filebrowser container.
+- **Viewing works where it matters:** on the author's phone and laptop over Tailscale, a test set of the author's own files opens in the web UI without a full download first, and seeking works in each video. The set covers JPEG, PNG and MP4 (H.264), plus MKV (H.264) and HEIC if the sandbox test passes.
+- **Browsing stays quick:** a folder of 1,000 files lists in under 1 second on the author's server, with thumbnails filling in afterwards.
+- **Setup is short:** under 15 minutes from adding the container to viewing a file, on an Unraid 7 server already on Tailscale.
+- **Only listed people get in:** automated tests show that unlisted accounts, and requests that bypass Tailscale, are refused.
+- **The security rules are enforced:** every invariant that applies to v1 has an automated check. Every applicable filebrowser and Quantum advisory has a test that attempts the attack and passes only if Shelf blocks it (internal use, not a public claim).
+- **Scans are clean:** `govulncheck` and `gosec` report no unresolved findings, and every suppression has a written reason.
 
-- Binary under 15 MB; idle RSS under 20 MB; cold start under 200 ms.
-- No more than about 10 direct Go dependencies, enforced by `depguard`.
-- The traversal, symlink and Unicode attack test corpus and the fuzz targets on `fsroot` pass in CI, and `govulncheck` and `gosec` report nothing.
-- Every security invariant has an automated check (lint, test or route audit).
-- A new operator goes from download to a working passkey login with Caddy and Pocket ID in under 15 minutes, following the docs.
-- Starts with no default credentials and refuses to start without an auth mode configured.
+Binary size, memory, startup time and dependency count are secondary targets for the PRD.
 
 ## Scope
 
 **In v1**
-- Multiple named roots, each with permissions assigned per IdP group (read / write / delete / share).
-- Browse, sort and search within the current directory; download files; streaming zip download of a folder.
-- Chunked, resumable upload with server-enforced size limits and atomic writes.
-- Rename, move, create folder, delete (to trash by default).
-- HMAC-signed, expiring, read-only share links.
-- OIDC login (Pocket ID as reference), trusted forward-auth mode, CLI-issued break-glass token.
-- JSON-lines audit log.
-- Hardened systemd unit, Landlock self-restriction, read-only mode.
-- docker-compose dev environment (Caddy + Pocket ID + Shelf), signed reproducible releases with an SBOM.
+- Browse, sort and search within a folder, with thumbnails.
+- View images, play video and audio with seeking, and preview text, all in the web UI. Repackaging video, converting audio and showing HEIC photos depend on the sandbox test.
+- Upload (size-limited, atomic), download, create folder, rename, move, and delete to trash.
+- Multiple named folders, each with view-only or view-and-modify access per listed Tailscale account. An account with no permission for a folder can't see it.
+- Tailscale sign-in, audit log and a read-only mode.
+- Unraid container image and setup guide, and a docker-compose development stack.
 
-**Out of v1 (some permanently)**
-- Command runner or hooks: **never**.
+**After v1 (v1.x)**
+- Text editing.
+- Full video conversion, if v1 shows it is needed.
+- OIDC login with Pocket ID as the reference, required before any wider release.
+- Share links, resumable uploads, and zip download of a folder.
+- PDF preview, if it works safely on the files hostname.
+- General forward-auth, a break-glass token and a hardened systemd install.
+
+**Not planned**
+- Command runner or hooks, and built-in passwords: never.
 - Archive extraction: never in core.
-- In-browser editing: maybe later, plain text only.
-- Image and video thumbnails: later, only with decoding in a sandboxed subprocess (needs an ADR, since it conflicts with INV-02).
-- S3 or other storage backends, sync clients, WebDAV: later, if ever.
-- Built-in user database or passwords.
+- Launching ffmpeg or any other external program (INV-02).
+- Other storage backends, sync clients and WebDAV.
 
 ## Vision
 
-A file browser that a security-minded operator can read end to end in an afternoon and is comfortable exposing to the internet. Later options include per-user OS-level privilege separation (a worker process per user running with that user's real UID), optional WebDAV, and sandboxed previews.
+A file browser that a security-minded operator can read end to end in an afternoon and trust with their files. If it works for the author, the next step is other self-hosters: OIDC login, share links for family and clients, and published, signed releases.
+
+## Open questions
+
+| Question | Owner | Needed by |
+|---|---|---|
+| How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? Viewing needs both (INV-05), so v1 does not ship without an answer. | Architect | Before viewing is built |
+| Is sandboxed ffmpeg fast and safe enough, with working seeking, on the author's own videos? Not yet tested. | Architect | Before the PRD commits to MKV and HEIC support |
+| How do per-account permissions fit INV-03, which describes access by group? | Architect | Architecture |
+| How are the short-lived signed viewing links authorized? INV-03 and INV-16 don't cover them yet. | Architect, with the author | Before viewing is built |
