@@ -1,7 +1,7 @@
 ---
 title: "Shelf — Threat Model (design-time)"
 template: security-review
-version: 1.3.0
+version: 1.4.0
 status: draft
 created: "2026-12-05"
 updated: "2026-12-21"
@@ -101,7 +101,7 @@ flowchart LR
 4. Resolve the named root and check the group rule.
 5. `fsroot.Open`.
 6. Stream to the client with attachment headers on the content origin (INV-05).
-7. Write an audit entry for downloads, if enabled.
+7. Write an audit entry for downloads.
 
 **Upload.**
 1. Session, permission and CSRF checks.
@@ -200,10 +200,10 @@ Every row above becomes acceptance criteria on the stories that implement it. Ow
 ## Open questions
 
 - **Decided (2026-12-20):** a separate content origin is needed for in-browser viewing. Single-hostname installs are download-only.
-- How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? (Architect; blocks viewing.)
+- How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? (Architect; needed before the first epic, because it blocks viewing.)
 - Viewing uses short-lived signed URLs on the content origin, but INV-03's public-route list doesn't cover such a route and INV-16 covers only share links. How are these URLs authorized, scoped and expired, and does this need an ADR? (Architect, with the user.)
 - INV-03 grants access by group, while v1 lists Tailscale accounts. Can groups defined in Shelf's config satisfy it as written? (Architect.)
 - Session store: in-memory (logout on restart) or a small file-backed store? (Architect.)
 - **Answered (2026-12-05), post-v1:** Pocket ID supports RP-initiated logout and, since v2.17.0, back-channel logout.
 - Minimum supported kernel or distro for Landlock enforcement? The first target, Unraid 7, doesn't provide it in containers. (Architect.)
-- Should downloads be audited by default (privacy vs. accountability)? (User.)
+- **Decided (2026-12-21):** downloads are audited in v1. The log therefore also records the author's own activity.

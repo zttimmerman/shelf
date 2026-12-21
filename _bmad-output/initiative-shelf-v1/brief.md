@@ -1,7 +1,7 @@
 ---
 title: "Shelf — Product Brief"
 template: brief
-version: 1.4.0
+version: 1.5.0
 status: final
 created: "2026-12-05"
 updated: "2026-12-21"
@@ -9,7 +9,7 @@ updated: "2026-12-21"
 
 # Shelf — Product Brief
 
-> Working name. Validated with the author and ready for the PRD.
+> Working name. Validated with the author. The [PRD](prd-shelf-v1/prd-shelf-v1.md) builds on this brief and holds where the two differ.
 
 ## Executive summary
 
@@ -56,7 +56,7 @@ A single static Go binary with its assets embedded and one TOML config file, shi
 - **Video plays in the web UI where possible:** formats the browser supports are streamed as they are. For others, such as many MKVs, ffmpeg compiled to WebAssembly runs in a sandbox inside Shelf. It repackages the video and converts unsupported audio, and can reach only the file it is handed. It starts no other program (INV-02) and needs a dependency ADR (INV-15). Video that would need full conversion is download-only in v1.
 - **iPhone photos (HEIC):** Safari can show them directly. For other browsers, the same sandbox converts them.
 
-**If the sandbox proves too slow or unsafe,** v1 plays only what the browser supports and offers the rest as downloads. See [Open questions](#open-questions).
+**If the sandbox proves too slow or unsafe for MKV,** v1 pauses and the author chooses an alternative, because MKV playback is a necessity. HEIC can fall back to download in browsers that can't show it. See [Open questions](#open-questions).
 
 The security model is in [threat-model.md](threat-model.md) and [security-invariants.md](../../docs/security-invariants.md).
 
@@ -79,7 +79,7 @@ FileBrowser Quantum has no command runner either, so that alone doesn't set Shel
 ## Success criteria
 
 - **It replaces filebrowser:** the author uses only Shelf for 30 days, then removes the filebrowser container.
-- **Viewing works where it matters:** on the author's phone and laptop over Tailscale, a test set of the author's own files opens in the web UI without a full download first, and seeking works in each video. The set covers JPEG, PNG and MP4 (H.264), plus MKV (H.264) and HEIC if the sandbox test passes.
+- **Viewing works where it matters:** on the author's phone and laptop over Tailscale, a test set of the author's own files opens in the web UI without a full download first, and seeking works in each video. The set covers JPEG, PNG, MP4 (H.264), MKV (H.264 and HEVC) and HEIC. The PRD sets the graded targets.
 - **Browsing stays quick:** a folder of 1,000 files lists in under 1 second on the author's server, with thumbnails filling in afterwards.
 - **Setup is short:** under 15 minutes from adding the container to viewing a file, on an Unraid 7 server already on Tailscale.
 - **Only listed people get in:** automated tests show that unlisted accounts, and requests that bypass Tailscale, are refused.
@@ -91,11 +91,11 @@ Binary size, memory, startup time and dependency count are secondary targets for
 ## Scope
 
 **In v1**
-- Browse, sort and search within a folder, with thumbnails.
+- Browse and sort folders, with thumbnails, and search file names across a named folder, including its subfolders.
 - View images, play video and audio with seeking, and preview text, all in the web UI. Repackaging video, converting audio and showing HEIC photos depend on the sandbox test.
-- Upload (size-limited, atomic), download, create folder, rename, move, and delete to trash.
+- Upload (size-limited, atomic), download, create folder, copy, rename, move, and delete to trash.
 - Multiple named folders, each with view-only or view-and-modify access per listed Tailscale account. An account with no permission for a folder can't see it.
-- Tailscale sign-in, audit log and a read-only mode.
+- Tailscale sign-in, a read-only mode, and an audit log that records downloads as well as changes.
 - Unraid container image and setup guide, and a docker-compose development stack.
 
 **After v1 (v1.x)**
@@ -120,7 +120,7 @@ A file browser that a security-minded operator can read end to end in an afterno
 
 | Question | Owner | Needed by |
 |---|---|---|
-| How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? Viewing needs both (INV-05), so v1 does not ship without an answer. | Architect | Before viewing is built |
-| Is sandboxed ffmpeg fast and safe enough, with working seeking, on the author's own videos? Not yet tested. | Architect | Before the PRD commits to MKV and HEIC support |
+| How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? Viewing needs both (INV-05), so v1 does not ship without an answer. | Architect | Before the first epic, alongside the sandbox test |
+| Is sandboxed ffmpeg fast and safe enough, with working seeking, on the author's own H.264 and HEVC videos? Not yet tested. | Architect | Before the first epic |
 | How do per-account permissions fit INV-03, which describes access by group? | Architect | Architecture |
 | How are the short-lived signed viewing links authorized? INV-03 and INV-16 don't cover them yet. | Architect, with the author | Before viewing is built |
