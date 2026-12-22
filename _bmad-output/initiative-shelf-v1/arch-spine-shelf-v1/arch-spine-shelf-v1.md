@@ -204,12 +204,13 @@ access = "view"
 
 ### AD-4 — HEIC uses its own WebAssembly decoder
 
-[ASSUMPTION: proposed, awaiting the author's decision]
+Accepted by the author, 2026-12-22, after the device test below. The `gen2brain/heic` dependency still needs its INV-15 ADR before E03.
 
 - **Binds:** E03
 - **Prevents:** planning HEIC on an ffmpeg build that cannot read it.
-- **Rule:** Browsers without HEIC support get a JPEG made by a libheif-based decoder on the same wazero runtime, under the same limits.
+- **Rule:** Browsers without HEIC support get a JPEG made by a libheif-based decoder on the same wazero runtime, under the same limits. The page offers both with `<picture>`: a `<source type="image/heic">` for the original and an `<img>` for the JPEG, so the browser chooses and Shelf never reads the user agent [ASSUMPTION: that browsers pick the source by `type` this way is untested; E03 verifies it on the author's devices].
 - **Why:** The tested ffmpeg build failed on all four sample HEIC files. `gen2brain/heic` v0.7.2 decoded all four; the two 12–16 megapixel photos took 2.0–2.3 s including JPEG encoding.
+- **Device test, 2026-12-22:** one of the author's iPhone photos (HEIC, 4000×3000, stored upright). Conversion took 1.7 s. Chrome on the Mac cannot show the original and showed the JPEG at full size. Chrome on the iPhone showed both. The author judged the JPEG the same as the original.
 
 ### AD-5 — Sessions live in memory in v1
 
@@ -340,4 +341,4 @@ No contract files exist yet. Each owning epic's `arch-epic` writes its contract;
 - **App page policy blocks the files origin.** INV-06 fixes the app CSP at `default-src 'self'`, which stops app pages loading images and video from another origin. It needs `img-src` and `media-src` entries for the files origin, so it needs an ADR. Author; before E02.
 - **XSS follow-up (CWE-79).** Cross-site scripting is CWE-79, at or near the top of MITRE's CWE Top 25 for years, and stored XSS through files from the app origin was one of filebrowser's advisory classes. In v1, four layers stop it on every file response: the separate files port, `CSP: sandbox`, `nosniff`, and attachment for risky types. App pages are covered by `html/template` and the INV-06 CSP. The follow-up: E02 adds a browser test that uploads HTML and SVG files containing scripts and fails if any script runs or reaches the app port, and the security review before E02 checks the port-aware `Origin` check (INV-07) and the image and media CSP change above. Author with the architect; before E02.
 - **Viewing link rules (OQ-5).** INV-03's public route list and INV-16 do not cover viewing links. This also needs an ADR. Architect with the author; before E02.
-- **Device playback (OQ-3).** H.264 and HEVC pass on the author's Mac (Chrome, Safari) and iPhone (Chrome) when served with a master playlist. HEIC is untested on any device; the iPad is untested. Author with the architect; before E01.
+- **Device playback (OQ-3).** H.264 and HEVC pass on the author's Mac (Chrome, Safari) and iPhone (Chrome) when served with a master playlist. HEIC shows directly on the iPhone, and as Shelf's JPEG in Chrome on the Mac. The iPad is untested. Answered for v1 unless the author wants the iPad tested.
