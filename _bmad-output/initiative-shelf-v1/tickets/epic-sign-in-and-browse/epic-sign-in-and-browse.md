@@ -75,6 +75,7 @@ Startup and config (AD-2, conventions):
 - **E01-REQ-09 — Read-only mode:** WHILE `read_only = true`, Shelf shall register no change route.
 - **E01-REQ-10 — Server timeouts:** Shelf shall set read-header, read, write and idle timeouts and a header size limit on both listeners.
 - **E01-REQ-11 — Startup time:** WHEN Shelf starts, Shelf shall have both listeners ready within 2 s.
+- **E01-REQ-42 — Config not writable by others:** IF `/config/shelf.toml` is group- or world-writable, THEN Shelf shall refuse to start and log the fix.
 - **E01-REQ-12 (OKR-5) — Request log:** WHEN Shelf finishes a request, Shelf shall log one JSON line with request ID, route, status and duration.
 
 Sign-in (CAP-1, AD-3, AD-5):
@@ -104,6 +105,7 @@ Search (CAP-2):
 - **E01-REQ-29 — Search names:** WHEN a permitted account searches a named folder, Shelf shall return entries in it and its subfolders whose names contain the query.
 - **E01-REQ-30 — Search stays inside:** Shelf shall return search results only from inside the searched named folder, never through a link leaving it.
 - **E01-REQ-31 — Search stops on disconnect:** IF the client disconnects during a search, THEN Shelf shall stop the walk.
+- **E01-REQ-43 — Search bounds:** IF a search reaches 500 results or 10 s of walking, THEN Shelf shall stop it and say the results are partial.
 - **E01-REQ-32 — Search time:** WHEN a search over a large folder exceeds 2 s on the author's server, the story shall record it for the walk-or-index decision.
 
 Container on Unraid 7 (CAP-6, AD-2, limits):
@@ -126,11 +128,11 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 | **2** | ADR: development identity stand-in | E01-REQ-03 | INV-10, INV-11, INV-15 | — |
 | **3** | Landlock tested on the author's Unraid kernel, decided by ADR | E01-REQ-04 | INV-01 | — |
 | **4** | ADR: audit log rotation and retention | E01-REQ-05 | INV-13 | — |
-| **5** | Shelf starts only from a safe config, with both listeners and the CI gates | E01-REQ-06 … E01-REQ-12 | INV-01, INV-02, INV-03, INV-06, INV-07, INV-11, INV-14, INV-15 | OKR-5 |
+| **5** | Shelf starts only from a safe config, with both listeners and the CI gates | E01-REQ-06 … E01-REQ-12, E01-REQ-42 | INV-01, INV-02, INV-03, INV-06, INV-07, INV-11, INV-14, INV-15 | OKR-5 |
 | **6** | A listed account signs in and sees only its permitted folders, in the dev stack | E01-REQ-13 … E01-REQ-22, E01-REQ-40 | INV-03, INV-06, INV-08, INV-10, INV-13, INV-14 | — |
 | **7** | Shelf runs as one container on the author's Unraid 7 server | E01-REQ-33 … E01-REQ-39, E01-REQ-41 | INV-02, INV-10, INV-11 | OKR-1, OKR-2 |
 | **8** | Browse and sort a permitted folder, confined by `fsroot` | E01-REQ-23 … E01-REQ-28 | INV-01, INV-03, INV-04, INV-06 | OKR-5 |
-| **9** | Search file names across a folder and its subfolders | E01-REQ-29 … E01-REQ-32 | INV-01, INV-03, INV-04 | OKR-5 |
+| **9** | Search file names across a folder and its subfolders | E01-REQ-29 … E01-REQ-32, E01-REQ-43 | INV-01, INV-03, INV-04 | OKR-5 |
 
 ## Done when
 
@@ -170,8 +172,10 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 - Decision: 2026-12-22 — the container (7) runs before browse (8) so AD-2's unchecked parts (sign-in, certificates, two Serve ports on Unraid) are proved early, and so 8 can time OKR-5 on the real server.
 - Decision: 2026-12-22 — search walks on each request; an index is considered only if E01-REQ-32 records a miss (spine deferred decision).
 - Parked: OKR-1 (full switch) is read by the author on day 30 and day 90 after E05 ships (UJ-3); E01 makes no measurement for it, and story 7's first real install is its earliest enabler.
-- Assumption: v1 has no logout route: with Tailscale, the next request signs in again silently (AD-5). Logout audit waits for OIDC.
-- Assumption: v1 has no login endpoint to rate-limit (D4): sign-in has no credential to guess. Rate limiting waits for OIDC.
-- Assumption: the v1 config holds no secrets (the viewing-link key lives in memory), so INV-14's config permission check applies once a secret key is added.
-- Assumption: sort keys are name, size and modified time, each ascending or descending, folders first; default name ascending.
-- Assumption: search matches case-insensitively on names only, with no result cap in v1.
+- Decision: 2026-12-22 — the author accepted Sofia's recommendations on the open assumptions:
+  - v1 has no logout route: with Tailscale, the next request signs in again silently (AD-5). Logout audit waits for OIDC.
+  - v1 has no login endpoint to rate-limit (D4): sign-in has no credential to guess. Rate limiting waits for OIDC.
+  - The v1 config holds no secrets, so INV-14's group- or world-readable refusal lands with the first secret. Story 5 builds the permission check now and refuses a group- or world-writable config, because whoever can write it can grant themselves access (E01-REQ-42).
+  - Sort keys are name, size and modified time, each ascending or descending, folders first; default name ascending.
+  - Search matches names case-insensitively, stops at 500 results or 10 s of walking, and says when it stopped early (E01-REQ-43).
+  - No UX run and no `arch-epic` for E01; signed, reproducible release images stay in E05.

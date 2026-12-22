@@ -3,7 +3,7 @@ id: 9
 type: story
 title: "Search file names across a folder and its subfolders"
 parent: epic-sign-in-and-browse
-covers: [E01-REQ-29, E01-REQ-30, E01-REQ-31, E01-REQ-32]
+covers: [E01-REQ-29, E01-REQ-30, E01-REQ-31, E01-REQ-32, E01-REQ-43]
 okrs: [OKR-5]
 invariants: [INV-01, INV-03, INV-04]
 context:
@@ -33,6 +33,8 @@ A permitted account searches a named folder from its listing and gets matching f
 - **E01-REQ-30 — Permission:** IF the account's rules do not grant the folder, THEN Shelf shall answer 404 to the search.
 - **E01-REQ-30 — Bad query path:** IF a search request carries a bad path, THEN Shelf shall reject it as the browse route does (INV-04).
 - **E01-REQ-31 — Stop on disconnect:** IF the client disconnects during a search, THEN Shelf shall stop the walk.
+- **E01-REQ-43 — Result cap:** IF a search reaches 500 results, THEN Shelf shall stop the walk and say the results are partial.
+- **E01-REQ-43 — Time limit:** IF a search has walked for 10 s, THEN Shelf shall stop the walk and say the results are partial.
 - **E01-REQ-32 — Search time:** WHEN the author searches their largest folder on the Unraid server, the author shall record the request-log duration.
 - **Query escaped:** WHEN a page shows the query or a result name, Shelf shall escape it through `html/template`.
 
@@ -53,6 +55,7 @@ A permitted account searches a named folder from its listing and gets matching f
 | E01-REQ-30 (I1, I5) | bob searches a folder only admins may see | 404 | AuthZ test |
 | E01-REQ-30 (T1) | Path attack corpus on the search route | 404 each | Corpus test |
 | E01-REQ-31 | Client cancels mid-walk on a large tree | Walk stops; log shows the cancel | Integration test with context cancel |
+| E01-REQ-43 (D2) | Tree with 2,000 matches; fake clock passing 10 s mid-walk | 500 results with a partial notice; walk stopped with a partial notice | Integration test |
 | E01-REQ-32 | Author's largest folder | Duration recorded in Notes; if over 2 s, a note to the architect | Author |
 | I3 | Query `<script>alert(1)</script>` | Shown as text | Template test |
 

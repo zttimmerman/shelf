@@ -3,7 +3,7 @@ id: 5
 type: story
 title: "Shelf starts only from a safe config"
 parent: epic-sign-in-and-browse
-covers: [E01-REQ-06, E01-REQ-07, E01-REQ-08, E01-REQ-09, E01-REQ-10, E01-REQ-11, E01-REQ-12]
+covers: [E01-REQ-06, E01-REQ-07, E01-REQ-08, E01-REQ-09, E01-REQ-10, E01-REQ-11, E01-REQ-12, E01-REQ-42]
 okrs: [OKR-5]
 invariants: [INV-01, INV-02, INV-03, INV-06, INV-07, INV-11, INV-14, INV-15]
 context:
@@ -58,6 +58,7 @@ The first Go code: `cmd/shelf` reads `/config/shelf.toml`, refuses to start on a
 - **Dependencies:** WHEN a direct dependency outside the allowlist is added, the `depguard` CI gate shall fail (INV-15).
 - **Scans:** WHEN `govulncheck` or `gosec` reports an unsuppressed finding, CI shall fail.
 - **htmx pin:** WHEN the vendored htmx file's checksum differs from the htmx ADR, the build check shall fail.
+- **E01-REQ-42 — Config not writable by others:** IF `/config/shelf.toml` is group- or world-writable, THEN Shelf shall refuse to start and log the `chmod` that fixes it.
 - **No secrets in logs:** The log-scrubbing test shall fail when a cookie value, a token or file contents appear in any log line (INV-14).
 
 ## Invariants & Boundaries
@@ -88,6 +89,7 @@ The first Go code: `cmd/shelf` reads `/config/shelf.toml`, refuses to start on a
 | INV-01, INV-02, INV-06, INV-15 | Fixture files calling `os.Open`; importing `os/exec` or `plugin`; calling `os.StartProcess`, `syscall.Exec`, `syscall.ForkExec`; importing `text/template` for HTML; calling `template.HTML(`; importing a module outside the allowlist | Lint fails on each | CI lint fixture |
 | Scans | `govulncheck` and `gosec` in CI | Pass, with a written reason for each suppression | CI gate |
 | htmx pin | Vendored htmx changed by one byte | Build check fails | CI fixture |
+| E01-REQ-42 | Config at mode 0664; 0666; 0644; 0600 | Refuses; refuses; starts; starts | Startup test |
 | INV-14 | Request carrying a session cookie and identity headers | No cookie value in any log line | Log-scrubbing test |
 
 Verify: run Shelf with each bad config from the test set and watch it refuse; run it with the sample config and see both listeners up within 2 s, `/healthz` 200 and the files port 404.
