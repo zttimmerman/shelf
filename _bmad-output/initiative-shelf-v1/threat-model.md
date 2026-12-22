@@ -202,7 +202,7 @@ Every row above becomes acceptance criteria on the stories that implement it. Ow
 - **Decided (2026-12-20):** a separate content origin is needed for in-browser viewing. Installs without it are download-only.
 - **Decided (2026-12-22):** the content origin is a second port on the same Tailscale device ([AD-2](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files)). Cookies ignore ports and the two ports are same-site, so `SameSite` does not separate them: the content port ignores cookies and identity headers, and the INV-07 `Origin` check compares scheme, host and port.
 - Viewing uses short-lived signed URLs on the content origin, but INV-03's public-route list doesn't cover such a route and INV-16 covers only share links. How are these URLs authorized, scoped and expired, and does this need an ADR? (Architect, with the user.)
-- INV-03 grants access by group, while v1 lists Tailscale accounts. Can groups defined in Shelf's config satisfy it as written? (Architect.)
+- **Decided (2026-12-22):** groups are defined in Shelf's config and every rule names a group, even a group of one, so INV-03 holds as written ([AD-3](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-3--groups-are-defined-in-shelfs-config)).
 - Session store: in-memory (logout on restart) or a small file-backed store? (Architect.)
 - **Answered (2026-12-05), post-v1:** Pocket ID supports RP-initiated logout and, since v2.17.0, back-channel logout.
 - Minimum supported kernel or distro for Landlock enforcement? The first target, Unraid 7, doesn't provide it in containers. (Architect.)

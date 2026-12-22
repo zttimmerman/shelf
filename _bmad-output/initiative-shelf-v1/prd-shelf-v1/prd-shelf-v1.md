@@ -204,7 +204,7 @@ Saved for this epic:
 | OQ-3 — **Browser format support** | Do the author's devices play HEVC and show HEIC directly, as expected? | Architect | During the MKV sandbox test |
 | OQ-4 — **Separate origin for files** | **Decided 2026-12-22:** one Tailscale device, with files on a separate port; see [AD-2](../arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files). | Architect | Before E01, alongside the MKV sandbox test |
 | OQ-5 — **Viewing link rules** | How are viewing links authorized, scoped and expired? Deny-by-default access (INV-03) and signed share links (INV-16) do not cover them. | Architect, with the author | Before E02 |
-| OQ-6 — **Accounts and groups** | How do per-account permissions satisfy deny-by-default access (INV-03), which grants access by group? | Architect | Before E01 |
+| OQ-6 — **Accounts and groups** | **Decided 2026-12-22:** rules always name a group defined in Shelf's config, even a group of one, so INV-03 holds as written; see [AD-3](../arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-3--groups-are-defined-in-shelfs-config). | Architect | Before E01 |
 | OQ-7 — **Secondary targets** | What limits apply to binary size, memory, startup time and dependency count? The brief left these to the PRD, and none are set yet. | Architect | Architecture |
 
 | Risk | What is being done |

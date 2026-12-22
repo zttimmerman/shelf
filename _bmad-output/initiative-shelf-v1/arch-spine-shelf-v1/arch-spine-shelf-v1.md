@@ -19,7 +19,7 @@ sources:
 - [Context and inherited invariants](#context-and-inherited-invariants): what this builds on
 - [Coupling radar](#coupling-radar): cross-epic notes
 - [Design paradigm and boundaries](#design-paradigm-and-boundaries): modules and dependency direction
-- [Invariants and decisions](#invariants-and-decisions): sandbox, hostnames, accounts
+- [Invariants and decisions](#invariants-and-decisions): video sandbox, files port, groups, HEIC, sessions
 - [Consistency conventions](#consistency-conventions)
 - [Stack](#stack): versions
 - [Structural seed and operations](#structural-seed-and-operations): container and limits
@@ -29,22 +29,84 @@ sources:
 - [Open questions](#open-questions)
 
 ## Context and inherited invariants
-<!-- open -->
 
-This spine builds on the [PRD](../prd-shelf-v1/prd-shelf-v1.md) and inherits every rule in the [security invariants](../../../docs/security-invariants.md). There is no code yet.
+This spine builds on the [initiative](../initiative-shelf-v1.md), its [PRD](../prd-shelf-v1/prd-shelf-v1.md) and [threat model](../threat-model.md), and inherits every rule in the [security invariants](../../../docs/security-invariants.md) (INV-01 to INV-16) unchanged. There is no parent enterprise architecture and no code yet.
+
+| OKR | Passable | Good | Decisions that serve it |
+|---|---|---|---|
+| OKR-1 Full switch | ≤ 2 returns to filebrowser in 30 days | 0 in 30 days | all |
+| OKR-2 Short setup | 30 min | 15 min | AD-2, AD-3 |
+| OKR-3 Media opens | JPEG, PNG, MP4 and H.264 MKV all; 90% of HEVC MKV | plus HEIC | AD-1, AD-4 |
+| OKR-4 Quick video start | 5 s | 3 s | AD-1 |
+| OKR-5 Quick listing (1,000 files) | 2 s | 1 s | Conventions: listing |
+
+Guardrails from the PRD: zero files lost or corrupted, and memory during MKV playback within the limits under [Structural seed](#structural-seed-and-operations). Shared nouns (account, permission, session, file, detailed view, viewing link, media sandbox, audit entry) keep their PRD meaning.
 
 ## Coupling radar
-<!-- open -->
+
+Swept from the PRD's saved notes and epic map. Only cross-epic signals are listed.
+
+| Signal | Epics | Handled by |
+|---|---|---|
+| One access check for every route and every file | all | AD-3, INV-03; `authz` owns it |
+| Viewing links minted on the app port, honored on the files port | E02, E03, E04 | OQ-5 ADR; `viewlink` owns the format |
+| One detailed view with a stable address, opened in a new tab, with back and swipe between files | E02, E03 | E02 owns the view; E03 plugs players into it |
+| Audit rail: sign-ins first, then downloads and changes | E01, E04 | INV-13; `audit` owns the format |
+| Thumbnails need the HEIC decoder for HEIC files | E02, E03 | E02 shows a placeholder until E03 lands |
+| Development stack needs a stand-in for Tailscale identity | E01, then all | Deferred to E01 below |
 
 ## Design paradigm and boundaries
-<!-- open -->
+
+**A modular monolith:** one static Go binary with two HTTP listeners, server-rendered pages, and no database. Packages live under `internal/`, and dependencies point one way, from the edges in.
+
+```mermaid
+flowchart TD
+  main[cmd/shelf] --> app[web: app listener]
+  main --> files[content: files listener]
+  app --> ident[identity]
+  app --> sess[session]
+  app --> authz
+  files --> vl[viewlink]
+  app --> vl
+  app --> media
+  files --> media
+  app --> audit
+  files --> audit
+  authz --> config
+  ident --> config
+  app --> fsroot
+  files --> fsroot
+  media --> fsroot
+```
+
+*Arrows point from caller to callee. Nothing calls `cmd/shelf` or the listeners.*
+
+| Module | Owns | Invariants |
+|---|---|---|
+| `config` | Parsing and validating the TOML file; refusing to start on anything unsafe | INV-11, INV-14 |
+| `identity` | Reading Tailscale identity headers, only from the configured proxy address | INV-10 |
+| `session` | In-memory sessions and their cookie | INV-08, AD-5 |
+| `authz` | Groups, rules, the route registry and the per-file check | INV-03, AD-3 |
+| `fsroot` | The only filesystem access: named roots on `os.Root`, path validation, Landlock | INV-01, INV-04, INV-12 |
+| `web` | App routes, `html/template` pages, CSRF and `Origin` checks, static assets | INV-06, INV-07 |
+| `content` | Files-port routes; serves bytes with the content headers; ignores cookies and identity headers | INV-05, AD-2 |
+| `viewlink` | Minting and verifying short-lived viewing links | OQ-5 |
+| `media` | The wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
+| `audit` | Writing audit entries | INV-13 |
+
+- **Entity ownership:** the config owns accounts, groups, rules and folder names. Shelf holds sessions in memory (AD-5). Viewing links are signed, so they need no storage [ASSUMPTION: pending the OQ-5 ADR]. Files belong to the filesystem, reached only through `fsroot`. `media` receives an open file handle, never a path.
+- **Auth backbone:** every request on the app port goes identity, then session, then route permission, then `authz` per file. The files port trusts only a viewing link.
+- **Telemetry hooks:** each request logs its route, status and duration, which measures OKR-5 listing time. Each media job logs time to first segment, which measures OKR-4, and its peak memory, which tracks the memory guardrail.
+
+## AI and probabilistic boundaries
+<!-- settled out: Shelf uses no LLM or ML component -->
 
 ## Invariants and decisions
 <!-- open -->
 
 ### AD-1 — Repackage MKV with ffmpeg in WebAssembly, delivered as HLS
 
-[ASSUMPTION: proposed, awaiting the author's decision and the device test]
+Accepted by the author, 2026-12-22, after the device test below.
 
 - **Binds:** E03
 - **Prevents:** builders choosing incompatible media delivery, or a sandbox with more access than one file.
@@ -54,9 +116,11 @@ This spine builds on the [PRD](../prd-shelf-v1/prd-shelf-v1.md) and inherits eve
   - One continuous job runs per playback position. Shelf cuts its output into segments at fragment boundaries. A seek outside the buffered range stops the job and starts another.
   - Video is copied. Audio the browser cannot play is converted to AAC stereo.
   - Distributed builds of Shelf are GPLv3, because the embedded go-ffmpreg package is. The author accepted this on 2026-12-21.
+  - Shelf serves a master playlist for every video, never a bare media playlist (see the device test).
+  - At most 2 jobs run at once. A job stops after 30 s without a segment request, so paused or background tabs hold nothing; resuming starts a new job like a seek. A third job stops the least recently used one.
   - Each job has a memory cap, a time limit and cancellation. Shelf checks the output is complete, because ffmpeg can exit with code 0 after truncating it.
 
-**Sandbox test, 2026-12-21.** Synthetic 1080p files on a 20-thread Linux container, using go-ffmpreg v0.6.22 (ffmpeg 5.1.10) and wazero v1.12.0. The author's own files and devices have not been tested.
+**Sandbox test, 2026-12-21.** Synthetic 1080p files on a 20-thread Linux container, using go-ffmpreg v0.6.22 (ffmpeg 5.1.10) and wazero v1.12.0. The device test with the author's files follows below.
 
 | Question | Result |
 |---|---|
@@ -115,7 +179,7 @@ Checked: `tailscaled` runs unprivileged in a container up to the sign-in prompt.
 
 ### AD-3 — Groups are defined in Shelf's config
 
-[ASSUMPTION: proposed, awaiting the author's decision]
+Accepted by the author, 2026-12-22, including groups of one. v1 has one user, the author, so the setup guide leads with a single-admin config and keeps the multi-group example as a reference.
 
 - **Binds:** all
 - **Prevents:** one epic checking accounts while another checks groups.
@@ -147,11 +211,34 @@ access = "view"
 - **Rule:** Browsers without HEIC support get a JPEG made by a libheif-based decoder on the same wazero runtime, under the same limits.
 - **Why:** The tested ffmpeg build failed on all four sample HEIC files. `gen2brain/heic` v0.7.2 decoded all four; the two 12–16 megapixel photos took 2.0–2.3 s including JPEG encoding.
 
+### AD-5 — Sessions live in memory in v1
+
+Accepted by the author, 2026-12-22.
+
+- **Binds:** E01
+- **Prevents:** building a session file and its key handling before anything needs it.
+- **Rule:** Sessions are server-side and held in memory, so they can be revoked (INV-08). A restart drops them; the next request makes a new one from the Tailscale identity headers without asking the user anything.
+- **Why:** With Tailscale, sign-in needs no user action, so losing sessions on restart costs nothing. A file-backed store arrives with OIDC login, when a lost session means signing in again.
+
 ## Consistency conventions
-<!-- open -->
+
+[ASSUMPTION: drafted by the architect from the invariants and stack; not yet reviewed by the author]
+
+| Concern | Convention |
+|---|---|
+| Packages and files | Lowercase single-word packages under `internal/`; one package per module above |
+| Addresses | App: `/browse/{folder}/{path…}` and `/view/{folder}/{path…}`. Files port: `/f/{link}`. The folder is a configured name; no route takes a filesystem path |
+| Changes | POST only, with the CSRF token and an `Origin` check that compares scheme, host and port; GET never changes state |
+| Errors | Users see a short message and a request ID; details go only to the log |
+| Logging | `log/slog` JSON to stdout, with a request ID; never secrets, tokens or file contents |
+| Audit | JSON lines in its own file under `/config`, one entry per sign-in, download or change |
+| Times | RFC 3339 in UTC in logs and audit; the UI shows local time |
+| Config | One TOML file at `/config/shelf.toml`; unknown keys are an error |
+| Front end | `html/template`, vanilla JS and htmx served from `/static`; no inline script or style |
+| Listing | Read one directory per request with no recursive walk; sort on the server |
+| Tests | Each threat row an epic touches has negative tests in that epic's acceptance criteria |
 
 ## Stack
-<!-- open -->
 
 Versions checked on 2026-12-21.
 
@@ -164,16 +251,88 @@ Versions checked on 2026-12-21.
 | Tailscale (stable binary) | 1.106.6 |
 
 ## Structural seed and operations
-<!-- open -->
+
+**Limits (OQ-7), accepted by the author 2026-12-22.** v1 has one user; several tabs may be open, but one or two videos play at a time.
+
+| Limit | Target | Basis |
+|---|---|---|
+| Container image | ≤ 60 MB | ffmpeg wasm about 7.5 MB gzipped, HEIC decoder, Go binary |
+| Memory, nothing playing | ≤ 100 MB | the media engine loads on first use |
+| Memory, playing | ≤ 600 MB | engine about 170 MB, plus 128 MB per job, at most 2 jobs |
+| Startup | ≤ 2 s | the first boot compiles the wasm once (4.8 s measured), later boots use the cache (0.2 s) |
+| Direct Go dependencies | ≤ 10 | each one needs an ADR (INV-15) |
+
+**Deployment.** One container on Unraid 7, running `tailscaled` and Shelf under a small init (AD-2). A docker-compose stack for development, with a stand-in for Tailscale identity (deferred to E01). No other environments in v1.
+
+| Mount | Holds | Access |
+|---|---|---|
+| `/config` | `shelf.toml`, Tailscale state, the wasm compile cache, the audit log | read-write |
+| `/data/{folder}` | One mount per named folder | read-only, or read-write for folders with modify access |
+
+- **Backups:** Shelf holds no data of its own beyond `/config`. Backing up `/config` with Unraid's usual tools is enough.
+- **Scaling:** one user, one container; no horizontal scaling.
+- **Cost:** no metered services.
+- **Pre-ship gates:** the E05 advisory suite, and the OKR-3 and OKR-4 device run on the author's test set, both before release.
+
+```text
+cmd/shelf/          main and wiring
+internal/<module>/  one folder per module above
+web/templates/      html/template pages
+web/static/         JS, htmx and CSS
+deploy/             Dockerfile, init, Unraid template, compose file
+docs/               security invariants, ADRs, setup guide
+```
+
+```mermaid
+erDiagram
+  ACCOUNT }o--o{ GROUP : "listed in"
+  GROUP ||--o{ RULE : "granted by"
+  RULE }o--|| FOLDER : "applies to"
+  ACCOUNT ||--o{ SESSION : "has"
+  SESSION ||--o{ VIEWING_LINK : "mints"
+  VIEWING_LINK }o--|| FILE : "opens"
+  FOLDER ||--o{ FILE : "contains"
+  ACCOUNT ||--o{ AUDIT_ENTRY : "causes"
+```
 
 ## Contract index
-<!-- open -->
+
+No contract files exist yet. Each owning epic's `arch-epic` writes its contract; later epics link to it rather than copy it.
+
+| Contract | Status | Owning epic | Used by |
+|---|---|---|---|
+| Config file schema (accounts, groups, rules, folders, ports) | Planned | E01 | all |
+| Route registry and permission names | Planned | E01 | all |
+| Audit entry format | Planned | E01 | E04, E05 |
+| Viewing link format and lifetime | Planned, after the OQ-5 ADR | E02 | E03, E04 |
+| Media playlist and segment routes | Planned | E03 | E02 (the player) |
 
 ## Capability map
-<!-- open -->
+
+| Capability | Epic | Modules | Governing decisions |
+|---|---|---|---|
+| CAP-1 Sign in, see permitted folders | E01 | `identity`, `session`, `authz`, `config` | AD-2, AD-3, AD-5 |
+| CAP-2 Browse, sort, search | E01 | `web`, `fsroot` | Conventions: addresses, listing |
+| CAP-3 View supported media | E02 | `web`, `content`, `viewlink` | AD-2, OQ-5 |
+| CAP-4 MKV and HEIC | E03 | `media`, `content` | AD-1, AD-4 |
+| CAP-5 Add, copy, organize, trash | E04 | `web`, `fsroot`, `audit` | Conventions: changes, audit |
+| CAP-6 Install on Unraid 7 | E01, E05 | `deploy/`, docs | AD-2, limits |
 
 ## Explicitly deferred decisions
-<!-- open -->
+
+| Decision | Owner | Revisit when |
+|---|---|---|
+| Development stand-in for Tailscale identity, kept out of production builds | E01 | E01 design |
+| Landlock: required, or best-effort with a startup warning | E01 | E01 design, after testing on the author's Unraid kernel |
+| Search: walk on each request, or keep an index | E01 | If search over a large folder misses 2 s |
+| Audit log rotation and retention | E01 | E01 design |
+| Pinned htmx version (vendored, checked) | E01 | E01 design |
+| Thumbnail cache location, size cap and eviction | E02 | E02 design |
+| Text preview size cap and encodings | E02 | E02 design |
+| Segment route shape and how jobs are keyed | E03 | E03 design |
+| Subtitles (MKVs carry many tracks; not in the PRD) | Post-v1 | If the author asks for them |
+| Trash location and retention; upload size cap and temp naming (INV-12) | E04 | E04 design |
+| Session file store | Post-v1 | With OIDC login (AD-5) |
 
 ## Open questions
 <!-- open -->

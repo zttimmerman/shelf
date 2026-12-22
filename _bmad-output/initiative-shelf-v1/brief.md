@@ -122,5 +122,5 @@ A file browser that a security-minded operator can read end to end in an afterno
 |---|---|---|
 | **Decided 2026-12-22:** one Tailscale device, with files on a separate port, gives viewing its separate origin (INV-05); see [AD-2](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files). | Architect | Before the first epic, alongside the sandbox test |
 | Is sandboxed ffmpeg fast and safe enough, with working seeking, on the author's own H.264 and HEVC videos? Not yet tested. | Architect | Before the first epic |
-| How do per-account permissions fit INV-03, which describes access by group? | Architect | Architecture |
+| **Decided 2026-12-22:** rules name groups defined in Shelf's config, even groups of one, so INV-03 holds as written; see [AD-3](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-3--groups-are-defined-in-shelfs-config). | Architect | Architecture |
 | How are the short-lived signed viewing links authorized? INV-03 and INV-16 don't cover them yet. | Architect, with the author | Before viewing is built |
