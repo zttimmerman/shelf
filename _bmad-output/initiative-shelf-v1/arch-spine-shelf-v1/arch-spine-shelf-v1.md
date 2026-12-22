@@ -2,7 +2,7 @@
 title: "Shelf v1 — Architecture Spine"
 template: arch-spine
 version: 1.0.0
-status: draft
+status: final
 created: "2026-12-21"
 updated: "2026-12-22"
 sources:
@@ -77,6 +77,9 @@ flowchart TD
   app --> fsroot
   files --> fsroot
   media --> fsroot
+  vl --> sess
+  audit --> state
+  media --> state
 ```
 
 *Arrows point from caller to callee. Nothing calls `cmd/shelf` or the listeners.*
@@ -85,7 +88,7 @@ flowchart TD
 |---|---|---|
 | `config` | Parsing and validating the TOML file; refusing to start on anything unsafe | INV-11, INV-14 |
 | `identity` | Reading Tailscale identity headers, only from the configured proxy address | INV-10 |
-| `session` | In-memory sessions and their cookie | INV-08, AD-5 |
+| `session` | In-memory sessions and their cookie, the per-session link ID, and the activity hook that files-port requests call | INV-08, AD-5 |
 | `authz` | Groups, rules, the route registry and the per-file check | INV-03, AD-3 |
 | `fsroot` | The only filesystem access: named roots on `os.Root`, path validation, Landlock | INV-01, INV-04, INV-12 |
 | `web` | App routes, `html/template` pages, CSRF and `Origin` checks, static assets | INV-06, INV-07 |
@@ -93,13 +96,11 @@ flowchart TD
 | `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
 | `media` | The wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |
+| `state` | All of Shelf's own files under `/config`: the audit log, the wasm compile cache and the thumbnail cache. Never receives a request-derived path | INV-01 exception |
 
 - **Entity ownership:** the config owns accounts, groups, rules and folder names. Shelf holds sessions in memory (AD-5). Viewing links are signed and checked against the active sessions, so they need no storage of their own ([viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md)). Files belong to the filesystem, reached only through `fsroot`. `media` receives an open file handle, never a path.
 - **Auth backbone:** every request on the app port goes identity, then session, then route permission, then `authz` per file. The files port trusts only a viewing link.
 - **Telemetry hooks:** each request logs its route, status and duration, which measures OKR-5 listing time. Each media job logs time to first segment, which measures OKR-4, and its peak memory, which tracks the memory guardrail.
-
-## AI and probabilistic boundaries
-<!-- settled out: Shelf uses no LLM or ML component -->
 
 ## Invariants and decisions
 
@@ -116,7 +117,8 @@ Accepted by the author, 2026-12-22, after the device test below.
   - Video is copied. Audio the browser cannot play is converted to AAC stereo.
   - Distributed builds of Shelf are GPLv3, because the embedded go-ffmpreg package is. The author accepted this on 2026-12-21.
   - Shelf serves a master playlist for every video, never a bare media playlist (see the device test).
-  - At most 2 jobs run at once. A job stops after 30 s without a segment request, so paused or background tabs hold nothing; resuming starts a new job like a seek. A third job stops the least recently used one.
+  - All wasm work shares a pool of 3 slots with a 128 MB cap each. Playback jobs take at most 2 slots; HEIC decodes queue for any free slot. A playback job stops after 30 s without a segment request, so paused or background tabs hold nothing; resuming starts a new job like a seek. A third playback job stops the least recently used one.
+  - Shelf compiles the wasm in the background once its listeners are up. Only a play in the first seconds after the very first boot waits for it. After 10 minutes with no wasm work, the engine unloads.
   - Each job has a memory cap, a time limit and cancellation. Shelf checks the output is complete, because ffmpeg can exit with code 0 after truncating it.
 
 **Sandbox test, 2026-12-21.** Synthetic 1080p files on a 20-thread Linux container, using go-ffmpreg v0.6.22 (ffmpeg 5.1.10) and wazero v1.12.0. The device test with the author's files follows below.
@@ -163,6 +165,7 @@ Accepted by the author, 2026-12-22. The PRD, brief and threat model now say "sep
 - **Rule:**
   - The image holds the official `tailscaled` binary. A small init runs one copy, unprivileged and in userspace mode, next to Shelf. If either process exits, the container exits.
   - Tailscale Serve sends HTTPS port 443 to Shelf's app listener and port 8443 to its files listener. Both listen only on container localhost.
+  - The files port is required. Shelf refuses to start without it (INV-11), so no fallback serves file bytes from the app port.
   - The listener decides which routes exist, never the `Host` header. The files listener ignores cookies and identity headers.
   - Shelf never starts or controls the daemon, so no process execution (INV-02) holds.
 - **Why:** Browsers treat a different port as a different origin, which is what user content off the app origin (INV-05) requires. The author has one device to sign in. Unraid's built-in "Use Tailscale" option creates only one Serve mapping, resets Serve at each start, and needs root.
@@ -207,7 +210,7 @@ Accepted by the author, 2026-12-22, after the device test below. The `gen2brain/
 
 - **Binds:** E03
 - **Prevents:** planning HEIC on an ffmpeg build that cannot read it.
-- **Rule:** Browsers without HEIC support get a JPEG made by a libheif-based decoder on the same wazero runtime, under the same limits. The page offers both with `<picture>`: a `<source type="image/heic">` for the original and an `<img>` for the JPEG, so the browser chooses and Shelf never reads the user agent [ASSUMPTION: that browsers pick the source by `type` this way is untested; E03 verifies it on the author's devices].
+- **Rule:** Browsers without HEIC support get a JPEG made by a libheif-based decoder on the same wazero runtime, in the shared wasm pool from AD-1. The page offers both with `<picture>`: a `<source type="image/heic">` for the original and an `<img>` for the JPEG, so the browser chooses and Shelf never reads the user agent. E03 verifies on the author's devices that browsers choose this way.
 - **Why:** The tested ffmpeg build failed on all four sample HEIC files. `gen2brain/heic` v0.7.2 decoded all four; the two 12–16 megapixel photos took 2.0–2.3 s including JPEG encoding.
 - **Device test, 2026-12-22:** one of the author's iPhone photos (HEIC, 4000×3000, stored upright). Conversion took 1.7 s. Chrome on the Mac cannot show the original and showed the JPEG at full size. Chrome on the iPhone showed both. The author judged the JPEG the same as the original.
 
@@ -217,12 +220,12 @@ Accepted by the author, 2026-12-22.
 
 - **Binds:** E01
 - **Prevents:** building a session file and its key handling before anything needs it.
-- **Rule:** Sessions are server-side and held in memory, so they can be revoked (INV-08). A restart drops them; the next request makes a new one from the Tailscale identity headers without asking the user anything.
+- **Rule:** Sessions are server-side and held in memory, so they can be revoked (INV-08). A restart drops them; the next request makes a new one from the Tailscale identity headers without asking the user anything. A session ends after 1 hour without activity or 12 hours in total; files-port requests count as activity ([viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md)).
 - **Why:** With Tailscale, sign-in needs no user action, so losing sessions on restart costs nothing. A file-backed store arrives with OIDC login, when a lost session means signing in again.
 
 ## Consistency conventions
 
-[ASSUMPTION: drafted by the architect from the invariants and stack; not yet reviewed by the author]
+Reviewed by the author, 2026-12-22.
 
 | Concern | Convention |
 |---|---|
@@ -231,9 +234,10 @@ Accepted by the author, 2026-12-22.
 | Changes | POST only, with the CSRF token and an `Origin` check that compares scheme, host and port; GET never changes state |
 | Errors | Users see a short message and a request ID; details go only to the log |
 | Logging | `log/slog` JSON to stdout, with a request ID; never secrets, tokens or file contents |
-| Audit | JSON lines in its own file under `/config`, one entry per sign-in, download or change |
+| Audit | JSON lines in its own file under `/config`, written through `state`: one entry per sign-in, download or change. A download is a request on a link made by the explicit download action, served as an attachment. Viewing requests (images, thumbnails, playlists, segments) are not audited |
 | Times | RFC 3339 in UTC in logs and audit; the UI shows local time |
 | Config | One TOML file at `/config/shelf.toml`; unknown keys are an error |
+| Read-only mode | One config key, `read_only = true`, removes every change route at startup, whatever the rules allow. Part of the E01 config contract |
 | Front end | `html/template`, vanilla JS and htmx served from `/static`; no inline script or style |
 | Listing | Read one directory per request with no recursive walk; sort on the server |
 | Tests | Each threat row an epic touches has negative tests in that epic's acceptance criteria |
@@ -257,9 +261,9 @@ Versions checked on 2026-12-21.
 | Limit | Target | Basis |
 |---|---|---|
 | Container image | ≤ 60 MB | ffmpeg wasm about 7.5 MB gzipped, HEIC decoder, Go binary |
-| Memory, nothing playing | ≤ 100 MB | the media engine loads on first use |
-| Memory, playing | ≤ 600 MB | engine about 170 MB, plus 128 MB per job, at most 2 jobs |
-| Startup | ≤ 2 s | the first boot compiles the wasm once (4.8 s measured), later boots use the cache (0.2 s) |
+| Memory, nothing playing | ≤ 100 MB | the engine loads on first use and unloads after 10 minutes idle |
+| Memory, playing | ≤ 600 MB | engine about 170 MB, plus 3 wasm slots of 128 MB |
+| Startup | ≤ 2 s to listeners ready | the wasm compiles in the background: 4.8 s on the first boot, 0.2 s from the cache after that |
 | Direct Go dependencies | ≤ 10 | each one needs an ADR (INV-15) |
 
 **Deployment.** One container on Unraid 7, running `tailscaled` and Shelf under a small init (AD-2). A docker-compose stack for development, with a stand-in for Tailscale identity (deferred to E01). No other environments in v1.
@@ -332,10 +336,10 @@ No contract files exist yet. Each owning epic's `arch-epic` writes its contract;
 | Segment route shape and how jobs are keyed | E03 | E03 design |
 | Subtitles (MKVs carry many tracks; not in the PRD) | Post-v1 | If the author asks for them |
 | Trash location and retention; upload size cap and temp naming (INV-12) | E04 | E04 design |
+| Memory cap per HEIC decode: 128 MB is expected to fit a 12 MP photo, but is unmeasured | E03 | E03 design; raise the cap or lower the slot count if it fails |
 | Session file store | Post-v1 | With OIDC login (AD-5) |
+| INV-15 ADRs for each direct dependency: wazero, go-ffmpreg and gen2brain/heic (E03); the TOML parser (E01) | E01, E03 | At the start of each epic |
 
 ## Open questions
-<!-- open -->
 
 - **XSS follow-up (CWE-79).** Cross-site scripting is CWE-79, at or near the top of MITRE's CWE Top 25 for years, and stored XSS through files from the app origin was one of filebrowser's advisory classes. In v1, four layers stop it on every file response: the separate files port, `CSP: sandbox`, `nosniff`, and attachment for risky types. App pages are covered by `html/template` and the INV-06 CSP. The follow-up: E02 adds a browser test that uploads HTML and SVG files containing scripts and fails if any script runs or reaches the app port, and the security review before E02 checks the port-aware `Origin` check (INV-07) and the image and media CSP change in the [files-port CSP ADR](../decision-record-csp-files-port/decision-record-csp-files-port.md). Author with the architect; before E02.
-- **Device playback (OQ-3).** H.264 and HEVC pass on the author's Mac (Chrome, Safari) and iPhone (Chrome) when served with a master playlist. HEIC shows directly on the iPhone, and as Shelf's JPEG in Chrome on the Mac. The iPad is untested. Answered for v1 unless the author wants the iPad tested.

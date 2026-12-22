@@ -1,7 +1,7 @@
 ---
 title: "Shelf — Product Brief"
 template: brief
-version: 1.5.1
+version: 1.5.2
 status: final
 created: "2026-12-05"
 updated: "2026-12-22"
@@ -51,7 +51,7 @@ A single static Go binary with its assets embedded and one TOML config file, shi
 
 - **Viewing comes first:** open Shelf on a phone or laptop, browse folders with thumbnails, view images, play video and audio with seeking, and preview text, all without downloading the file first. Uploading, downloading, renaming, moving and trashing are there too. Pages are server-rendered and must work well on a phone.
 - **Tailscale handles access and sign-in in v1:** Tailscale Serve provides the hostname, its two ports and HTTPS, and tells Shelf which Tailscale account is connecting. Shelf admits only the accounts listed in its config, and accepts identity headers only from the Tailscale proxy (INV-10). No custom domain, separate reverse proxy or login server is needed.
-- **Two origins on one hostname:** the UI is on one port and file bytes are served from a second port through short-lived signed URLs. To the browser a different port is a different origin, so a malicious file can't reach the UI (INV-05). Cookies ignore ports, so the files port ignores cookies, and the CSRF `Origin` check compares the port (INV-07). An install without the files port works, but is download-only.
+- **Two origins on one hostname:** the UI is on one port and file bytes are served from a second port through short-lived signed URLs. To the browser a different port is a different origin, so a malicious file can't reach the UI (INV-05). Cookies ignore ports, so the files port ignores cookies, and the CSRF `Origin` check compares the port (INV-07). The files port is required; Shelf refuses to start without it.
 - **Thumbnails without running programs:** the server makes JPEG, PNG and GIF thumbnails in pure Go, size-limited and cached. Video tiles show a first frame decoded by the browser. Other formats get an icon.
 - **Video plays in the web UI where possible:** formats the browser supports are streamed as they are. For others, such as many MKVs, ffmpeg compiled to WebAssembly runs in a sandbox inside Shelf. It repackages the video and converts unsupported audio, and can reach only the file it is handed. It starts no other program (INV-02) and needs a dependency ADR (INV-15). Video that would need full conversion is download-only in v1.
 - **iPhone photos (HEIC):** Safari can show them directly. For other browsers, the same sandbox converts them.

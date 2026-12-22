@@ -1,7 +1,7 @@
 ---
 title: "Shelf — Threat Model (design-time)"
 template: security-review
-version: 1.4.1
+version: 1.4.2
 status: draft
 created: "2026-12-05"
 updated: "2026-12-22"
@@ -199,7 +199,7 @@ Every row above becomes acceptance criteria on the stories that implement it. Ow
 
 ## Open questions
 
-- **Decided (2026-12-20):** a separate content origin is needed for in-browser viewing. Installs without it are download-only.
+- **Decided (2026-12-20):** a separate content origin is needed for in-browser viewing. **Amended (2026-12-22):** it is required; Shelf refuses to start without it, so no download-only fallback serves bytes from the app origin.
 - **Decided (2026-12-22):** the content origin is a second port on the same Tailscale device ([AD-2](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files)). Cookies ignore ports and the two ports are same-site, so `SameSite` does not separate them: the content port ignores cookies and identity headers, and the INV-07 `Origin` check compares scheme, host and port.
 - **Decided (2026-12-22):** viewing links are HMAC-signed, scoped to one file and its derived outputs, read-only, and valid only while the session that made them is active ([viewing links ADR](decision-record-viewing-links/decision-record-viewing-links.md)). INV-03 now covers the files port.
 - **Decided (2026-12-22):** groups are defined in Shelf's config and every rule names a group, even a group of one, so INV-03 holds as written ([AD-3](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-3--groups-are-defined-in-shelfs-config)).

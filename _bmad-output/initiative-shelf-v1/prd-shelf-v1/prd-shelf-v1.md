@@ -1,7 +1,7 @@
 ---
 title: "Shelf v1 — Initiative PRD"
 template: prd
-version: 1.5.1
+version: 1.5.2
 status: final
 created: "2026-12-21"
 updated: "2026-12-22"
@@ -70,7 +70,7 @@ The test devices are the author's iPhone or iPad and Mac, using Chrome.
 - Upload, download, create folder, copy, rename, move, and delete to trash.
 - Named folders with view-only or view-and-modify access per listed Tailscale account.
 - Tailscale sign-in, a read-only mode, and an audit log that records downloads as well as changes.
-- Installs without the separate files port work, but are download-only.
+- The separate files port is required: Shelf refuses to start without it (decided 2026-12-22).
 - Unraid 7 container image, setup guide and docker-compose development stack.
 
 **Conditional on the architect's sandboxed ffmpeg test**
@@ -187,7 +187,7 @@ Saved for this epic:
 - **Owns:** CAP-5. **Moves:** OKR-1.
 - **Delivers:** download for every permitted account. Accounts with view-and-modify access also get upload, create folder, copy, rename, move, and delete to trash.
 - **Check:** an interrupted upload leaves no partial file under the final name, and the audit log records each download and change.
-- **Needs:** E01, and the files port from E02 for downloads where it is set up.
+- **Needs:** E01, and the files port from E02 for downloads.
 
 ### E05: Replace filebrowser
 - **Owns:** CAP-6 (setup guide and release readiness). **Moves:** OKR-1, OKR-2.
