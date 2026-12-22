@@ -1,10 +1,10 @@
 ---
 title: "Shelf — Threat Model (design-time)"
 template: security-review
-version: 1.4.0
+version: 1.4.1
 status: draft
 created: "2026-12-05"
-updated: "2026-12-21"
+updated: "2026-12-22"
 methods: [STRIDE]
 ---
 
@@ -199,8 +199,8 @@ Every row above becomes acceptance criteria on the stories that implement it. Ow
 
 ## Open questions
 
-- **Decided (2026-12-20):** a separate content origin is needed for in-browser viewing. Single-hostname installs are download-only.
-- How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? (Architect; needed before the first epic, because it blocks viewing.)
+- **Decided (2026-12-20):** a separate content origin is needed for in-browser viewing. Installs without it are download-only.
+- **Decided (2026-12-22):** the content origin is a second port on the same Tailscale device ([AD-2](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files)). Cookies ignore ports and the two ports are same-site, so `SameSite` does not separate them: the content port ignores cookies and identity headers, and the INV-07 `Origin` check compares scheme, host and port.
 - Viewing uses short-lived signed URLs on the content origin, but INV-03's public-route list doesn't cover such a route and INV-16 covers only share links. How are these URLs authorized, scoped and expired, and does this need an ADR? (Architect, with the user.)
 - INV-03 grants access by group, while v1 lists Tailscale accounts. Can groups defined in Shelf's config satisfy it as written? (Architect.)
 - Session store: in-memory (logout on restart) or a small file-backed store? (Architect.)

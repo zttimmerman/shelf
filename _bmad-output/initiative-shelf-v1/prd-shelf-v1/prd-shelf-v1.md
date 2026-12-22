@@ -1,10 +1,10 @@
 ---
 title: "Shelf v1 — Initiative PRD"
 template: prd
-version: 1.5.0
+version: 1.5.1
 status: final
 created: "2026-12-21"
-updated: "2026-12-21"
+updated: "2026-12-22"
 sources:
   - ../brief.md
   - ../threat-model.md
@@ -70,7 +70,7 @@ The test devices are the author's iPhone or iPad and Mac, using Chrome.
 - Upload, download, create folder, copy, rename, move, and delete to trash.
 - Named folders with view-only or view-and-modify access per listed Tailscale account.
 - Tailscale sign-in, a read-only mode, and an audit log that records downloads as well as changes.
-- Installs with one hostname work, but are download-only.
+- Installs without the separate files port work, but are download-only.
 - Unraid 7 container image, setup guide and docker-compose development stack.
 
 **Conditional on the architect's sandboxed ffmpeg test**
@@ -116,14 +116,14 @@ An epic that touches a threat includes the negative tests that the [threat model
 | Session | A signed-in account's server-side state | Active, expired, revoked | Shelf |
 | File | A user file inside a named folder | Present, in trash | Server filesystem |
 | Detailed view | The app page for one file, with its own address | None | Shelf |
-| Viewing link | A short-lived signed URL for one file's bytes on the files hostname | Valid, expired | Shelf |
+| Viewing link | A short-lived signed URL for one file's bytes on the files port | Valid, expired | Shelf |
 | Media sandbox | The WebAssembly ffmpeg instance that handles one file | Running, finished, stopped at a limit | Shelf |
 | Audit entry | One log line for a sign-in event, a download or a change | Written | Audit log |
 
 ```mermaid
 flowchart LR
   B[Browser] -->|requests over HTTPS| T[Tailscale Serve]
-  T -->|account identity, app and files hostnames| S[Shelf]
+  T -->|account identity, app port and files port| S[Shelf]
   S <-->|files in named folders only| U[Unraid filesystem]
   S <-->|one file's bytes| M[Media sandbox]
 ```
@@ -132,7 +132,7 @@ flowchart LR
 
 | Seam | What crosses | Who owns the other side |
 |---|---|---|
-| Tailscale Serve | Account identity, HTTPS and two hostnames | Tailscale, configured by the operator |
+| Tailscale Serve | Account identity, HTTPS, and the app and files ports on one device | Tailscale, configured by the operator |
 | Unraid | Mounted folders and the container template | The server operator |
 | Browser | Pages, file bytes and supported formats | The browser vendor |
 
@@ -155,7 +155,7 @@ flowchart LR
 
 ## Epic map
 
-**Gate before E01:** the architect runs the MKV sandbox test (OQ-1) on the author's own H.264 and HEVC files, in Chrome on iOS and macOS. The architect also answers the two-hostname question (OQ-4). **First epic: E01**, because every other epic needs sign-in and confined file access. If the MKV sandbox test fails, v1 pauses and the author chooses from the options the architect brings.
+**Gate before E01:** the architect runs the MKV sandbox test (OQ-1) on the author's own H.264 and HEVC files, in Chrome on iOS and macOS. The architect also answers the separate-origin question (OQ-4). **First epic: E01**, because every other epic needs sign-in and confined file access. If the MKV sandbox test fails, v1 pauses and the author chooses from the options the architect brings.
 
 ### E01: Sign in and browse
 - **Owns:** CAP-1, CAP-2, CAP-6 (container image). **Moves:** OKR-1, OKR-2, OKR-5.
@@ -170,7 +170,7 @@ Saved for this epic:
 - **Owns:** CAP-3. **Moves:** OKR-1, OKR-3, OKR-4.
 - **Delivers:** images, video, audio and text in the web UI, with thumbnails, for formats the browser supports.
 - **Check:** an MP4 plays and seeks on the author's phone without a full download.
-- **Needs:** E01, and the two-hostname answer (OQ-4).
+- **Needs:** E01, and the separate files port (OQ-4).
 
 Saved for this epic:
 - Swiping between files in the detailed view "would be nice".
@@ -187,7 +187,7 @@ Saved for this epic:
 - **Owns:** CAP-5. **Moves:** OKR-1.
 - **Delivers:** download for every permitted account. Accounts with view-and-modify access also get upload, create folder, copy, rename, move, and delete to trash.
 - **Check:** an interrupted upload leaves no partial file under the final name, and the audit log records each download and change.
-- **Needs:** E01, and the files hostname from E02 for downloads where two hostnames are set up.
+- **Needs:** E01, and the files port from E02 for downloads where it is set up.
 
 ### E05: Replace filebrowser
 - **Owns:** CAP-6 (setup guide and release readiness). **Moves:** OKR-1, OKR-2.
@@ -202,14 +202,14 @@ Saved for this epic:
 | OQ-1 — **MKV sandbox test** | Can sandboxed ffmpeg play the author's H.264 and HEVC MKVs safely in Chrome on iOS and macOS, with working seeking? | Architect | Before E01 |
 | OQ-2 — **MKV alternative** | If the MKV sandbox test fails, v1 pauses. Which alternative replaces the sandbox? A separate converter container would need a security review. | Author, from the architect's options | Only if the test fails |
 | OQ-3 — **Browser format support** | Do the author's devices play HEVC and show HEIC directly, as expected? | Architect | During the MKV sandbox test |
-| OQ-4 — **Two hostnames** | How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? | Architect | Before E01, alongside the MKV sandbox test |
+| OQ-4 — **Separate origin for files** | **Decided 2026-12-22:** one Tailscale device, with files on a separate port; see [AD-2](../arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files). | Architect | Before E01, alongside the MKV sandbox test |
 | OQ-5 — **Viewing link rules** | How are viewing links authorized, scoped and expired? Deny-by-default access (INV-03) and signed share links (INV-16) do not cover them. | Architect, with the author | Before E02 |
 | OQ-6 — **Accounts and groups** | How do per-account permissions satisfy deny-by-default access (INV-03), which grants access by group? | Architect | Before E01 |
 | OQ-7 — **Secondary targets** | What limits apply to binary size, memory, startup time and dependency count? The brief left these to the PRD, and none are set yet. | Architect | Architecture |
 
 | Risk | What is being done |
 |---|---|
-| Unraid cannot give Shelf two Tailscale hostnames, so in-browser viewing is blocked and v1 does not ship | The architect answers OQ-4 before E01 starts |
+| Shelf cannot get a separate origin for files on Unraid, so in-browser viewing is blocked and v1 does not ship | Answered by OQ-4: one Tailscale device with a separate files port |
 | MKV playback proves too slow or unsafe in the sandbox, so v1 misses a necessity | The test runs before anything is built |
 | Some HEVC files do not play after repackaging | The test uses the author's own files, and OKR-3 allows 10% to miss at the Passable band |
 | Landlock is unavailable in containers on the author's server | Confined file access (INV-01) is the main control, and the container mounts only the folders it serves |

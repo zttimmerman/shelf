@@ -1,10 +1,10 @@
 ---
 title: "Shelf — Product Brief"
 template: brief
-version: 1.5.0
+version: 1.5.1
 status: final
 created: "2026-12-05"
-updated: "2026-12-21"
+updated: "2026-12-22"
 ---
 
 # Shelf — Product Brief
@@ -15,7 +15,7 @@ updated: "2026-12-21"
 
 Shelf is a self-hosted web file browser for browsing, viewing and managing files on a home server. It replaces filebrowser, which the author runs on Unraid and which no longer gets security fixes. The main job is opening a folder on a phone or laptop and looking at what's in it: photos, video, audio and text.
 
-v1 is one container on Unraid 7, reached over Tailscale, which also handles sign-in. Shelf confines all file access to the folders it is given, cannot run other programs, and keeps user files on a separate hostname from the signed-in UI.
+v1 is one container on Unraid 7, reached over Tailscale, which also handles sign-in. Shelf confines all file access to the folders it is given, cannot run other programs, and serves user files from a separate origin (its own port) from the signed-in UI.
 
 It is a personal tool first, built so it can be distributed if it proves itself. OIDC login, with Pocket ID as the reference provider, comes before any wider release.
 
@@ -50,8 +50,8 @@ The maintainer marked two classes, the command runner and session revocation, as
 A single static Go binary with its assets embedded and one TOML config file, shipped as a **container image for Unraid 7**. A docker-compose stack covers local development.
 
 - **Viewing comes first:** open Shelf on a phone or laptop, browse folders with thumbnails, view images, play video and audio with seeking, and preview text, all without downloading the file first. Uploading, downloading, renaming, moving and trashing are there too. Pages are server-rendered and must work well on a phone.
-- **Tailscale handles access and sign-in in v1:** Tailscale Serve provides the hostname and HTTPS, and tells Shelf which Tailscale account is connecting. Shelf admits only the accounts listed in its config, and accepts identity headers only from the Tailscale proxy (INV-10). No custom domain, separate reverse proxy or login server is needed.
-- **Two hostnames:** the UI is on one and file bytes are served from the other through short-lived signed URLs, so a malicious file can't reach the session or the UI (INV-05). An install with one hostname works, but is download-only.
+- **Tailscale handles access and sign-in in v1:** Tailscale Serve provides the hostname, its two ports and HTTPS, and tells Shelf which Tailscale account is connecting. Shelf admits only the accounts listed in its config, and accepts identity headers only from the Tailscale proxy (INV-10). No custom domain, separate reverse proxy or login server is needed.
+- **Two origins on one hostname:** the UI is on one port and file bytes are served from a second port through short-lived signed URLs. To the browser a different port is a different origin, so a malicious file can't reach the UI (INV-05). Cookies ignore ports, so the files port ignores cookies, and the CSRF `Origin` check compares the port (INV-07). An install without the files port works, but is download-only.
 - **Thumbnails without running programs:** the server makes JPEG, PNG and GIF thumbnails in pure Go, size-limited and cached. Video tiles show a first frame decoded by the browser. Other formats get an icon.
 - **Video plays in the web UI where possible:** formats the browser supports are streamed as they are. For others, such as many MKVs, ffmpeg compiled to WebAssembly runs in a sandbox inside Shelf. It repackages the video and converts unsupported audio, and can reach only the file it is handed. It starts no other program (INV-02) and needs a dependency ADR (INV-15). Video that would need full conversion is download-only in v1.
 - **iPhone photos (HEIC):** Safari can show them directly. For other browsers, the same sandbox converts them.
@@ -63,7 +63,7 @@ The security model is in [threat-model.md](threat-model.md) and [security-invari
 ## What makes it different
 
 - **Security comes from the design.** File access is confined by Go's `os.Root`, with Landlock as a second, kernel-enforced layer where the host supports it. A check on the author's Unraid server (kernel 6.12.54) found Landlock unavailable inside a container, so v1 there relies on `os.Root` and on mounting only the folders Shelf needs. Lint rules make unsafe file and process APIs fail CI.
-- **User files are kept away from the login session.** They open on a separate hostname, so a malicious file can't act as the signed-in user.
+- **User files are kept away from the login session.** They open on a separate origin, so a malicious file can't act as the signed-in user.
 - **Sessions can be revoked.** They live on the server, unlike filebrowser's stateless tokens.
 - **Less code.** No command runner, archive extraction, database or SPA build chain. The thesis is that fewer features leave fewer places for bugs.
 - **No passwords in Shelf.** Tailscale handles sign-in for v1; OIDC follows before any wider release.
@@ -103,7 +103,7 @@ Binary size, memory, startup time and dependency count are secondary targets for
 - Full video conversion, if v1 shows it is needed.
 - OIDC login with Pocket ID as the reference, required before any wider release.
 - Share links, resumable uploads, and zip download of a folder.
-- PDF preview, if it works safely on the files hostname.
+- PDF preview, if it works safely on the files port.
 - General forward-auth, a break-glass token and a hardened systemd install.
 
 **Not planned**
@@ -120,7 +120,7 @@ A file browser that a security-minded operator can read end to end in an afterno
 
 | Question | Owner | Needed by |
 |---|---|---|
-| How does Shelf get two Tailscale hostnames on Unraid 7, preferably without a second container? Viewing needs both (INV-05), so v1 does not ship without an answer. | Architect | Before the first epic, alongside the sandbox test |
+| **Decided 2026-12-22:** one Tailscale device, with files on a separate port, gives viewing its separate origin (INV-05); see [AD-2](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files). | Architect | Before the first epic, alongside the sandbox test |
 | Is sandboxed ffmpeg fast and safe enough, with working seeking, on the author's own H.264 and HEVC videos? Not yet tested. | Architect | Before the first epic |
 | How do per-account permissions fit INV-03, which describes access by group? | Architect | Architecture |
 | How are the short-lived signed viewing links authorized? INV-03 and INV-16 don't cover them yet. | Architect, with the author | Before viewing is built |
