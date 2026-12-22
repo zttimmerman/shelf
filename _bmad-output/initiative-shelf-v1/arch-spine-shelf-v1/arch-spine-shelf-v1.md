@@ -49,7 +49,7 @@ Swept from the PRD's saved notes and epic map. Only cross-epic signals are liste
 | Signal | Epics | Handled by |
 |---|---|---|
 | One access check for every route and every file | all | AD-3, INV-03; `authz` owns it |
-| Viewing links minted on the app port, honored on the files port | E02, E03, E04 | OQ-5 ADR; `viewlink` owns the format |
+| Viewing links minted on the app port, honored on the files port | E02, E03, E04 | [Viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md); `viewlink` owns the format |
 | One detailed view with a stable address, opened in a new tab, with back and swipe between files | E02, E03 | E02 owns the view; E03 plugs players into it |
 | Audit rail: sign-ins first, then downloads and changes | E01, E04 | INV-13; `audit` owns the format |
 | Thumbnails need the HEIC decoder for HEIC files | E02, E03 | E02 shows a placeholder until E03 lands |
@@ -90,11 +90,11 @@ flowchart TD
 | `fsroot` | The only filesystem access: named roots on `os.Root`, path validation, Landlock | INV-01, INV-04, INV-12 |
 | `web` | App routes, `html/template` pages, CSRF and `Origin` checks, static assets | INV-06, INV-07 |
 | `content` | Files-port routes; serves bytes with the content headers; ignores cookies and identity headers | INV-05, AD-2 |
-| `viewlink` | Minting and verifying short-lived viewing links | OQ-5 |
+| `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
 | `media` | The wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |
 
-- **Entity ownership:** the config owns accounts, groups, rules and folder names. Shelf holds sessions in memory (AD-5). Viewing links are signed, so they need no storage [ASSUMPTION: pending the OQ-5 ADR]. Files belong to the filesystem, reached only through `fsroot`. `media` receives an open file handle, never a path.
+- **Entity ownership:** the config owns accounts, groups, rules and folder names. Shelf holds sessions in memory (AD-5). Viewing links are signed and checked against the active sessions, so they need no storage of their own ([viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md)). Files belong to the filesystem, reached only through `fsroot`. `media` receives an open file handle, never a path.
 - **Auth backbone:** every request on the app port goes identity, then session, then route permission, then `authz` per file. The files port trusts only a viewing link.
 - **Telemetry hooks:** each request logs its route, status and duration, which measures OKR-5 listing time. Each media job logs time to first segment, which measures OKR-4, and its peak memory, which tracks the memory guardrail.
 
@@ -102,7 +102,6 @@ flowchart TD
 <!-- settled out: Shelf uses no LLM or ML component -->
 
 ## Invariants and decisions
-<!-- open -->
 
 ### AD-1 — Repackage MKV with ffmpeg in WebAssembly, delivered as HLS
 
@@ -305,7 +304,7 @@ No contract files exist yet. Each owning epic's `arch-epic` writes its contract;
 | Config file schema (accounts, groups, rules, folders, ports) | Planned | E01 | all |
 | Route registry and permission names | Planned | E01 | all |
 | Audit entry format | Planned | E01 | E04, E05 |
-| Viewing link format and lifetime | Planned, after the OQ-5 ADR | E02 | E03, E04 |
+| Viewing link format and lifetime | Rules set by the [viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md); format planned | E02 | E03, E04 |
 | Media playlist and segment routes | Planned | E03 | E02 (the player) |
 
 ## Capability map
@@ -314,7 +313,7 @@ No contract files exist yet. Each owning epic's `arch-epic` writes its contract;
 |---|---|---|---|
 | CAP-1 Sign in, see permitted folders | E01 | `identity`, `session`, `authz`, `config` | AD-2, AD-3, AD-5 |
 | CAP-2 Browse, sort, search | E01 | `web`, `fsroot` | Conventions: addresses, listing |
-| CAP-3 View supported media | E02 | `web`, `content`, `viewlink` | AD-2, OQ-5 |
+| CAP-3 View supported media | E02 | `web`, `content`, `viewlink` | AD-2, viewing links ADR |
 | CAP-4 MKV and HEIC | E03 | `media`, `content` | AD-1, AD-4 |
 | CAP-5 Add, copy, organize, trash | E04 | `web`, `fsroot`, `audit` | Conventions: changes, audit |
 | CAP-6 Install on Unraid 7 | E01, E05 | `deploy/`, docs | AD-2, limits |
@@ -339,5 +338,4 @@ No contract files exist yet. Each owning epic's `arch-epic` writes its contract;
 <!-- open -->
 
 - **XSS follow-up (CWE-79).** Cross-site scripting is CWE-79, at or near the top of MITRE's CWE Top 25 for years, and stored XSS through files from the app origin was one of filebrowser's advisory classes. In v1, four layers stop it on every file response: the separate files port, `CSP: sandbox`, `nosniff`, and attachment for risky types. App pages are covered by `html/template` and the INV-06 CSP. The follow-up: E02 adds a browser test that uploads HTML and SVG files containing scripts and fails if any script runs or reaches the app port, and the security review before E02 checks the port-aware `Origin` check (INV-07) and the image and media CSP change in the [files-port CSP ADR](../decision-record-csp-files-port/decision-record-csp-files-port.md). Author with the architect; before E02.
-- **Viewing link rules (OQ-5).** INV-03's public route list and INV-16 do not cover viewing links. This also needs an ADR. Architect with the author; before E02.
 - **Device playback (OQ-3).** H.264 and HEVC pass on the author's Mac (Chrome, Safari) and iPhone (Chrome) when served with a master playlist. HEIC shows directly on the iPhone, and as Shelf's JPEG in Chrome on the Mac. The iPad is untested. Answered for v1 unless the author wants the iPad tested.

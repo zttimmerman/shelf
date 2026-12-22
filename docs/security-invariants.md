@@ -18,7 +18,7 @@ No `os/exec`, `os.StartProcess`, `syscall.Exec`, `syscall.ForkExec` or `plugin` 
 - *Enforced by:* `depguard` (deny `os/exec`, `plugin`) + `forbidigo`. *Threat:* E1.
 
 ### INV-03 — Authorization is deny-by-default
-Every route declares its required permission when registered. The only public routes are `/login`, `/oidc/callback`, `/healthz`, `/static/*` and `/s/{token}`. A user's access is the union of the rules matching their groups; no match means no access. The root is chosen by **name** from the rules, never from a client-supplied filesystem path.
+Every route declares its required permission when registered. The only public routes are `/login`, `/oidc/callback`, `/healthz`, `/static/*` and `/s/{token}`. A user's access is the union of the rules matching their groups; no match means no access. The root is chosen by **name** from the rules, never from a client-supplied filesystem path. The files port has no session routes. Each of its routes requires a valid viewing link, and its route registry is audited the same way. (Amended 2026-12-22 by the [viewing links ADR](../_bmad-output/initiative-shelf-v1/decision-record-viewing-links/decision-record-viewing-links.md).)
 - *Enforced by:* a route-audit test that enumerates the router and fails on any route without a permission or public-allowlist entry; authZ table tests. *Threats:* I1, I5, E3.
 
 ### INV-04 — Request paths are validated before reaching `fsroot`
