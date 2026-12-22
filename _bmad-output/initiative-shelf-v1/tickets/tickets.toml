@@ -1,0 +1,45 @@
+# Shelf v1 epics, adopted verbatim from the PRD Epic map. Table order is build order.
+
+[[epic]]
+id = 1
+slug = "epic-sign-in-and-browse"
+title = "Sign in and browse"
+description = "A container on Unraid 7 where a listed account signs in through Tailscale, then browses, sorts and searches permitted folders."
+covers = ["CAP-1", "CAP-2", "CAP-6"]
+okrs = ["OKR-1", "OKR-2", "OKR-5"]
+
+[[epic]]
+id = 2
+slug = "epic-view-media"
+title = "View media"
+description = "Images, video, audio and text open in the web UI, with thumbnails, for formats the browser supports."
+covers = ["CAP-3"]
+okrs = ["OKR-1", "OKR-3", "OKR-4"]
+after = [{ epic = 1, needs = "sign-in, authz, fsroot and the required files listener" }]
+
+[[epic]]
+id = 3
+slug = "epic-mkv-and-heic"
+title = "MKV and HEIC"
+description = "MKV plays and HEIC shows in browsers that cannot show it, through the WebAssembly sandbox."
+covers = ["CAP-4"]
+okrs = ["OKR-1", "OKR-3", "OKR-4"]
+after = [{ epic = 2, needs = "the detailed view and viewing links" }]
+
+[[epic]]
+id = 4
+slug = "epic-manage-files"
+title = "Manage files"
+description = "Every permitted account can download; accounts with view-and-modify access can also upload, create folders, copy, rename, move and delete to trash."
+covers = ["CAP-5"]
+okrs = ["OKR-1"]
+after = [{ epic = 1, needs = "authz, fsroot, CSRF and the audit log" }, { epic = 2, needs = "viewing links on the files port for downloads" }]
+
+[[epic]]
+id = 5
+slug = "epic-replace-filebrowser"
+title = "Replace filebrowser"
+description = "The setup guide and an advisory suite that attempts every applicable filebrowser and FileBrowser Quantum advisory are ready for release."
+covers = ["CAP-6"]
+okrs = ["OKR-1", "OKR-2"]
+after = [{ epic = 1, needs = "the container image" }, { epic = 2, needs = "media viewing" }, { epic = 3, needs = "MKV and HEIC" }, { epic = 4, needs = "file changes and audit" }]
