@@ -30,7 +30,7 @@ File bytes are served only from content routes, which set `Content-Disposition: 
 - *Enforced by:* header tests on every content route. *Threat:* I2.
 
 ### INV-06 — App pages: strict CSP, safe templating
-App pages send `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'`. No inline scripts or styles, and no `template.HTML`/`template.JS` built from user data. HTML is produced only with `html/template`.
+App pages send `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' <files origin>; media-src 'self' <files origin>; object-src 'none'; frame-ancestors 'none'; base-uri 'none'`. `<files origin>` is the exact scheme, host and port of the files listener, built from config at startup; no wildcard. (Amended 2026-12-22 by the [files-port CSP ADR](../_bmad-output/initiative-shelf-v1/decision-record-csp-files-port/decision-record-csp-files-port.md).) No inline scripts or styles, and no `template.HTML`/`template.JS` built from user data. HTML is produced only with `html/template`.
 - *Enforced by:* `forbidigo` ban on `text/template` outside non-HTML uses and on `template.HTML(` conversions; CSP header test. *Threat:* I3.
 
 ### INV-07 — State changes need POST + CSRF
