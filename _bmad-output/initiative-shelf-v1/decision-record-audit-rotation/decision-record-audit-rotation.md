@@ -18,6 +18,8 @@ sources:
 
 Accepted by the author, 2026-12-23. It answers the "Audit log rotation and retention" row of the architecture's deferred decisions and covers E01-REQ-05. Story 6 builds the writer to these rules and tests them. The author's answers are in [Author answers](#author-answers-2026-12-23). This record amends INV-13 so the stdout copy counts while the file cannot be written.
 
+Path amended by the author, 2026-12-23: the audit folder is `<state dir>/audit/` (for example `/config/state/audit/`), per the [Landlock record](../decision-record-landlock/decision-record-landlock.md), so Shelf has one writable area under `/config` and needs no extra Landlock rule. The path mentions below follow it.
+
 ## Context
 
 - [INV-13](../../../docs/security-invariants.md#inv-13--everything-that-changes-state-is-audited) requires one JSON line per audited event (timestamp, request ID, `sub`, source IP, action, root, path, result) in a file opened append-only. This record does not change the fields. It amends the invariant's text so that, while the file cannot be written, the stdout copy is the event's line (see [How this meets INV-13](#how-this-meets-inv-13)).
@@ -53,12 +55,12 @@ We will use **option A**: Shelf rotates the audit log itself, by size only, and 
 
 ### Files
 
-- Directory `/config/audit/`, mode `0700`, created by `state`. Files are mode `0600`.
+- Directory `<state dir>/audit/`, mode `0700`, created by `state`. Files are mode `0600`.
 - The live file is `audit.jsonl`.
 - Rotated files are `audit-NNNNNN.jsonl`, where `NNNNNN` is 1 plus the highest number already in the directory, zero-padded to at least 6 digits (`audit-000001.jsonl`, `audit-000002.jsonl`, …). Six digits is a minimum width, not a limit: after `audit-999999.jsonl` comes `audit-1000000.jsonl`, and the parser accepts any number of digits from 6 up. Order and pruning go by that number, never by the clock or mtime. A rotated file never changes after its rename.
 - The operator must not move or delete rotated files; Shelf prunes them. If the operator does, numbering restarts from the highest number left (from 1 if none is left), and names a backup already holds come round again. The install notes (story 7) say so.
-- A lock file, `/config/audit/lock`, holds an exclusive lock while Shelf runs (see [Startup](#startup)).
-- `state` opens `/config/audit/` as an `os.Root` and reaches every audit file through it, by these fixed names only.
+- A lock file, `<state dir>/audit/lock`, holds an exclusive lock while Shelf runs (see [Startup](#startup)).
+- `state` opens `<state dir>/audit/` as an `os.Root` and reaches every audit file through it, by these fixed names only.
 
 ### Numbers
 
@@ -105,7 +107,7 @@ All under the writer's single mutex. The lock file (see [Startup](#startup)) mak
 
 In this order:
 
-1. Open `/config/audit/lock` (`O_WRONLY|O_CREATE`, mode `0600`) and take an exclusive, non-blocking `flock` on it (`syscall.Flock` with `LOCK_EX|LOCK_NB`, standard library). The lock is held until Shelf exits.
+1. Open `<state dir>/audit/lock` (`O_WRONLY|O_CREATE`, mode `0600`) and take an exclusive, non-blocking `flock` on it (`syscall.Flock` with `LOCK_EX|LOCK_NB`, standard library). The lock is held until Shelf exits.
 2. Open `audit.jsonl` with `O_WRONLY|O_APPEND|O_CREATE`, mode `0600`, and read its size.
 3. If the file is already at or over 10 MiB, rotate. The new live file is empty, so no newline is pending.
 4. If the live file is non-empty, read its last byte through a separate read-only open. If that byte is not `\n` (a crash mid-write), the first write starts with `\n`, so the torn line stays one unparsable line and the next entry starts on its own line.
@@ -140,7 +142,7 @@ v1 fails open, with one guard.
 
 - Append-only does not stop a compromised Shelf process from deleting or rewriting its own files: the files belong to the Shelf user. The real control for R2 is a copy that user cannot reach.
 - So every audit entry is also written as one `log/slog` JSON line to stdout, with `msg` `audit` and the same fields, whether or not the file write worked (see [Failure rule](#failure-rule)). Docker keeps container stdout in a file owned by root outside the container, which the Shelf user cannot edit. That local file is a stopgap: Docker or Unraid may rotate it too, so it is not the long-term record.
-- **The off-box copy is a backup of `/config`.** The author already runs Unraid's Appdata Backup plugin on `/config`, which includes `/config/audit/`. Shelf never changes a rotated file, but a compromised Shelf can rewrite its own files before a backup runs. What protects the record is an earlier backup kept outside the Shelf user's reach: it holds what was there when it ran.
+- **The off-box copy is a backup of `/config`.** The author already runs Unraid's Appdata Backup plugin on `/config`, which includes `<state dir>/audit/`. Shelf never changes a rotated file, but a compromised Shelf can rewrite its own files before a backup runs. What protects the record is an earlier backup kept outside the Shelf user's reach: it holds what was there when it ran.
 - That backup counts as off-box only if its destination is off the server. A destination on the same array is an on-box copy: whoever can tamper with the server can tamper with it too. The install notes (story 7) say so, and also that:
   - the plugin's own retention setting limits how much off-box history exists;
   - the plugin stops the container during a backup, which drops in-memory sessions (AD-5), so the author is signed in again silently on the next request.
@@ -286,7 +288,7 @@ Story 6's audit tests:
 - **No loss:** concurrent writers across many rotations; every request ID counted exactly once across all files, and every line parses.
 - **Unchanged bytes:** bytes written before a rotation are a prefix of the rotated file afterwards.
 - **Retention:** after many rotations exactly 9 rotated files remain, the newest numbers.
-- **Bound:** the total bytes in `/config/audit/` never exceed 10 × the file limit, checked after each write.
+- **Bound:** the total bytes in `<state dir>/audit/` never exceed 10 × the file limit, checked after each write.
 - **Large entry:** the file refuses an entry over 64 KiB; its stdout copy and an error line are still written, and the action goes ahead.
 - **Torn line:** startup after a file that ends mid-line; the next entry is on its own line.
 - **Pending newline:** a torn file whose size plus the pending `\n` plus the entry crosses the limit rotates first, and the fresh live file starts with the entry, not a blank line.
@@ -295,8 +297,8 @@ Story 6's audit tests:
 - **Post-write sync:** an injected failure of the sync after the write means the line is in the file once, with one stdout copy and one error line under the same request ID, and the session is created; the next entry reaches the file.
 - **Stdout fails alone:** the file line is written and the session is created.
 - **Both copies fail:** a file failure plus a failing stdout writer means no session and the generic error page.
-- **Single writer:** with the lock file held by another process, Shelf starts with file auditing off, logs one error line naming the `lock` step, writes nothing in `/config/audit/`, and still writes stdout copies. After the other process releases the lock, the next entry takes it and reaches the file, with one "on again" line.
-- **Startup failures:** an injected failure of each startup step (lock, open, last-byte read, rotation, prune), and a `/config/audit/` Shelf cannot write, each start Shelf with file auditing off, one error line naming the step, and stdout copies still written. After the cause is removed, the next entry reaches the file. Once taken, the lock stays held when a later step fails.
+- **Single writer:** with the lock file held by another process, Shelf starts with file auditing off, logs one error line naming the `lock` step, writes nothing in `<state dir>/audit/`, and still writes stdout copies. After the other process releases the lock, the next entry takes it and reaches the file, with one "on again" line.
+- **Startup failures:** an injected failure of each startup step (lock, open, last-byte read, rotation, prune), and a `<state dir>/audit/` Shelf cannot write, each start Shelf with file auditing off, one error line naming the step, and stdout copies still written. After the cause is removed, the next entry reaches the file. Once taken, the lock stays held when a later step fails.
 - **Numbering:** a directory holding `audit-999999.jsonl` rotates next to `audit-1000000.jsonl`, and ordering and pruning still go by number.
 - **Stdout copy:** one `msg` `audit` line per entry, with the same fields.
 - **One handler:** audit copies and ordinary log lines go through one shared handler; with concurrent writers of large audit lines and ordinary lines, every stdout line parses as one JSON object.

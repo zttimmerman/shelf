@@ -1,4 +1,4 @@
-# E01 stories. Table order is build order. Stories 1-4 are the early decision stories and can run in parallel.
+# E01 stories. Table order is build order. Stories 1-4 are the early decision stories and can run in parallel. 2026-12-23: 5 split into 10 then 5; 6 split into 11, 12 then 6.
 
 [[entry]]
 id = 1
@@ -53,16 +53,58 @@ risk = "low"
 refine = true
 
 [[entry]]
+id = 10
+type = "story"
+title = "CI gates and pinned dependencies guard every build"
+description = "Shelf's module, CI security gates, the pinned go-toml and vendored htmx from story 1, and the release build command exist, so every later story builds and is checked under them."
+verify = "CI fails on a fixture importing os/exec, on a one-byte change to htmx.min.js and on go-toml imported outside internal/config; the clean tree passes, and the release binary shows CGO_ENABLED=0, -trimpath and -s -w."
+covers = ["E01-REQ-44", "E01-REQ-45", "E01-REQ-47"]
+invariants = ["INV-01", "INV-02", "INV-06", "INV-15"]
+context = ["_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "_bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md", "_bmad-output/initiative-shelf-v1/decision-record-htmx-pin/decision-record-htmx-pin.md", "_bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md", "_bmad-output/initiative-shelf-v1/decision-record-landlock/decision-record-landlock.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
 id = 5
 type = "story"
 title = "Shelf starts only from a safe config"
-description = "The Shelf binary reads /config/shelf.toml, refuses to start on anything unsafe, and opens the app and files listeners on localhost behind the CI security gates. Writes the config schema and route registry docs."
+description = "The Shelf binary reads /config/shelf.toml, refuses to start on anything unsafe, and opens the app and files listeners on localhost with CSRF and the route audit. Writes the config schema and route registry docs."
 verify = "Starting with each bad config in the test set fails with a clear log line; a valid config brings both listeners up within 2 s and the files port answers 404."
-covers = ["E01-REQ-06", "E01-REQ-07", "E01-REQ-08", "E01-REQ-09", "E01-REQ-10", "E01-REQ-11", "E01-REQ-12", "E01-REQ-42"]
+covers = ["E01-REQ-06", "E01-REQ-07", "E01-REQ-08", "E01-REQ-09", "E01-REQ-10", "E01-REQ-11", "E01-REQ-12", "E01-REQ-42", "E01-REQ-44", "E01-REQ-46", "E01-REQ-48"]
 okrs = ["OKR-5"]
-invariants = ["INV-01", "INV-02", "INV-03", "INV-06", "INV-07", "INV-11", "INV-14", "INV-15"]
+invariants = ["INV-03", "INV-06", "INV-07", "INV-10", "INV-11", "INV-14"]
 context = ["_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "_bmad-output/initiative-shelf-v1/decision-record-csp-files-port/decision-record-csp-files-port.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
-after = [1]
+after = [10]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 11
+type = "story"
+title = "The dev stack signs in through an identity stand-in that production never holds"
+description = "A docker-compose dev stack runs the release-built Shelf behind a standard-library stand-in for Tailscale Serve, and a CI script proves no release build can link, hold or enable the stand-in."
+verify = "docker compose up reaches Shelf through the stand-in, which prints its marker; another container dialing Shelf's app listener port gets connection refused; the exclusion script passes the clean release build and fails each X-10 wrong build."
+covers = ["E01-REQ-40", "E01-REQ-49", "E01-REQ-50"]
+invariants = ["INV-02", "INV-10", "INV-11", "INV-15"]
+context = ["_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "_bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md", "_bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
+after = [2, 5]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 12
+type = "story"
+title = "Shelf keeps a rotating audit log that survives failures"
+description = "Shelf writes each audit entry to a size-rotated, append-only file in its state directory and to stdout, failing open as the audit rotation ADR sets."
+verify = "The audit test suite passes; a second Shelf on the same state directory logs one lock error and writes nothing; writing past a small test limit rotates and keeps the newest 9 rotated files."
+covers = ["E01-REQ-21", "E01-REQ-51", "E01-REQ-52", "E01-REQ-53"]
+invariants = ["INV-01", "INV-13", "INV-14"]
+context = ["_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "_bmad-output/initiative-shelf-v1/decision-record-audit-rotation/decision-record-audit-rotation.md", "_bmad-output/initiative-shelf-v1/decision-record-landlock/decision-record-landlock.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
+after = [4, 5]
 hitl = false
 risk = "high"
 refine = true
@@ -71,12 +113,12 @@ refine = true
 id = 6
 type = "story"
 title = "A listed account signs in and sees only its permitted folders"
-description = "In the docker-compose dev stack, a listed account gets a server-side session from trusted identity headers and sees only its permitted folders, while unlisted, missing and forged identities are refused and audited."
-verify = "In the dev stack, a listed login sees exactly its permitted folders, an unlisted login and a header from an untrusted peer are refused, and each attempt adds one audit line."
-covers = ["E01-REQ-13", "E01-REQ-14", "E01-REQ-15", "E01-REQ-16", "E01-REQ-17", "E01-REQ-18", "E01-REQ-19", "E01-REQ-20", "E01-REQ-21", "E01-REQ-22", "E01-REQ-40"]
+description = "In the dev stack, a listed account gets a server-side session from trusted identity headers and sees only its permitted folders, while unlisted, missing and changed identities are refused and audited."
+verify = "In the dev stack, a listed login sees exactly its permitted folders and an unlisted login is refused, each with one audit line; a forged header from another container gets connection refused and no audit line."
+covers = ["E01-REQ-13", "E01-REQ-14", "E01-REQ-15", "E01-REQ-16", "E01-REQ-17", "E01-REQ-18", "E01-REQ-19", "E01-REQ-20", "E01-REQ-21", "E01-REQ-22", "E01-REQ-52"]
 invariants = ["INV-03", "INV-06", "INV-08", "INV-10", "INV-13", "INV-14"]
 context = ["_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "_bmad-output/initiative-shelf-v1/decision-record-csp-files-port/decision-record-csp-files-port.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
-after = [2, 4, 5]
+after = [11, 12]
 hitl = false
 risk = "high"
 refine = true
@@ -86,8 +128,8 @@ id = 7
 type = "story"
 title = "Shelf runs as one container on Unraid 7"
 description = "One image runs tailscaled and Shelf under a small init on the author's Unraid 7 server, with Tailscale Serve on ports 443 and 8443. The author installs it on their server and signs the device in to Tailscale."
-verify = "On the author's server, the author's listed account sees its folders over Tailscale, an unlisted account is refused, and another container cannot reach Shelf's listeners."
-covers = ["E01-REQ-33", "E01-REQ-34", "E01-REQ-35", "E01-REQ-36", "E01-REQ-37", "E01-REQ-38", "E01-REQ-39", "E01-REQ-41"]
+verify = "On the author's server, the author's listed account sees its folders over Tailscale, an unlisted account is refused, another container cannot reach Shelf's listeners, and the production image passes the stand-in exclusion checks X-8 and X-9."
+covers = ["E01-REQ-33", "E01-REQ-34", "E01-REQ-35", "E01-REQ-36", "E01-REQ-37", "E01-REQ-38", "E01-REQ-39", "E01-REQ-41", "E01-REQ-54", "E01-REQ-55", "E01-REQ-56", "E01-REQ-57"]
 okrs = ["OKR-1", "OKR-2"]
 invariants = ["INV-02", "INV-10", "INV-11"]
 context = ["_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "_bmad-output/initiative-shelf-v1/threat-model.md", "docs/security-invariants.md"]
