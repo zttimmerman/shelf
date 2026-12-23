@@ -2,7 +2,7 @@
 title: "ADR: Landlock is best-effort in v1, with one startup warning"
 template: decision-record
 version: 1.0.0
-status: draft
+status: final
 created: "2026-12-23"
 updated: "2026-12-23"
 sources:
@@ -16,7 +16,7 @@ sources:
 
 ## Status
 
-Proposed, 2026-12-23. Waiting for the author's acceptance. The author has made the choices it records (2026-12-23): best-effort with one startup warning, fail closed on a half-working Landlock, no config setting, raw syscalls, and narrower rules inside `/config`. It answers the "Landlock: required, or best-effort with a startup warning" row of the architecture's deferred decisions and covers E01-REQ-04. The probe output below comes from a container on the author's Unraid 7 server: the development container the build ran in, not the probe image.
+Accepted by the author, 2026-12-23. The author made the choices it records (2026-12-23): best-effort with one startup warning, fail closed on a half-working Landlock, no config setting, raw syscalls, and narrower rules inside `/config`. It answers the "Landlock: required, or best-effort with a startup warning" row of the architecture's deferred decisions and covers E01-REQ-04. The probe output below comes from a container on the author's Unraid 7 server: the development container the build ran in, not the probe image.
 
 ## Context
 
@@ -139,8 +139,8 @@ The base image is a tag, not a digest. That is enough for a probe that builds no
 - **Harder:** that code passes structs to the kernel through `unsafe.Pointer`, which `gosec` flags (G103), and INV-15 requires `gosec` to pass. Story 1.8 needs a narrow, commented `gosec` exclusion for the one Landlock syscall file in `internal/fsroot`, with the reason in the comment.
 - **Cost we take on:** on Unraid 7 today, T2 and E2 rest on `os.Root`, the unprivileged user, the container and mounting only the folders Shelf serves. The startup warning says so.
 - **The `/config` split needs file ownership on Unraid (story 1.7):** with no Landlock on this kernel, only file ownership can keep Shelf from rewriting `shelf.toml` or reaching Tailscale's state.
-  - **`shelf.toml`:** owned by a user other than Shelf's, for example root, with mode 0644. Shelf can read it and cannot write it or chmod it. E01-REQ-42 already refuses a group- or world-writable file, but nothing yet refuses a file Shelf's own uid owns. Recommended: Shelf logs a startup WARN when `shelf.toml` is owned by its effective uid. Whether that should refuse to start instead is an open question for the author.
-  - **Tailscale's state:** separating it by ownership needs `tailscaled` and Shelf to run as different uids. A container started with `--user 99:100`, as Unraid templates usually are, cannot do that. The init would have to start with the right to change uid and then drop it, and AD-2 runs everything unprivileged. That is open for story 1.7 and the author. Until it is settled, on this kernel Shelf's uid can read Tailscale's state, and this record does not claim otherwise.
+  - **`shelf.toml`:** owned by a user other than Shelf's, for example root, with mode 0644. Shelf can read it and cannot write it or chmod it. E01-REQ-42 already refuses a group- or world-writable file, but nothing yet refuses a file Shelf's own uid owns. Shelf logs a startup WARN when `shelf.toml` is owned by its effective uid (author, 2026-12-23). It does not refuse: Unraid appdata is usually owned by 99:100, often the uid Shelf runs as.
+  - **Tailscale's state:** separating it by ownership needs `tailscaled` and Shelf to run as different uids. A container started with `--user 99:100`, as Unraid templates usually are, cannot do that. The init would have to start with the right to change uid and then drop it, and AD-2 runs everything unprivileged. The author left this to story 1.7 (2026-12-23), which first checks whether Unraid 7's per-container Tailscale integration takes `tailscaled` out of Shelf's image. Until it is settled, on this kernel Shelf's uid can read Tailscale's state, and this record does not claim otherwise.
 - **Risk:** best-effort could hide a broken Landlock as "unavailable". The fail-closed rows above narrow that to kernels that answer `ENOSYS`, `EOPNOTSUPP` or `EPERM`. Shelf, unlike the probe, does not read `/proc/kallsyms`, so it cannot tell a kernel without Landlock from a seccomp filter answering `ENOSYS`; the warning names both.
 - **Risk:** later Go releases or kernels may change thread or ABI behaviour. The self-test catches a restriction that does not hold.
 - **Later:** a wider release (after OIDC) may want Landlock required on kernels that have it. That is a new record, not a change to v1.
@@ -162,10 +162,8 @@ The base image is a tag, not a digest. That is enough for a probe that builds no
 6. **`golang.org/x/sys`:** not added. Raw syscalls.
 7. **`/config`:** the narrower rules above. `shelf.toml` is read-only to Shelf, Shelf writes only its state directory, and Tailscale's state sits in its own subfolder out of Shelf's reach.
 
-## Still open for the author
-
-1. **`shelf.toml` owned by Shelf's uid:** WARN at startup (recommended), or refuse to start?
-2. **Separating Tailscale's state by uid:** start the init with the right to change uid, so `tailscaled` and Shelf get different uids, or accept that on this kernel Shelf's uid can read Tailscale's state? Story 1.7 checks what is feasible on Unraid.
+8. **`shelf.toml` owned by Shelf's uid:** a startup WARN, not a refusal.
+9. **Separating Tailscale's state by uid:** left to story 1.7, which checks what Unraid 7 allows, including its per-container Tailscale integration.
 
 ## Links
 
