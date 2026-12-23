@@ -65,7 +65,7 @@ context:
 - [x] scratchpad -- download the chosen htmx `dist/htmx.min.js` from the npm tarball (checked against npm `integrity`) and from the GitHub release, compare them, and compute its SHA-256 -- the pin.
 - [x] `_bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md` -- write the ADR: options table (go-toml v2, BurntSushi, hand-written), decision with exact version, unknown-key evidence, supply-chain facts, `depguard` allowlist entry, status proposed.
 - [x] `_bmad-output/initiative-shelf-v1/decision-record-htmx-pin/decision-record-htmx-pin.md` -- write the ADR: release, SHA-256, `/static`-only rule, the checksum test that 1.5 builds, CSP-safe config, upgrade procedure, status proposed.
-- [ ] Both ADRs -- after the author accepts in review, set status to accepted with the date.
+- [x] Both ADRs -- after the author accepts in review, set status to accepted with the date.
 
 **Acceptance Criteria:**
 - E01-REQ-01: The TOML ADR shall name one module, one exact version, and an allowlist entry that names only that module.

@@ -2,7 +2,7 @@
 title: "ADR: The config parser is go-toml v2.4.3"
 template: decision-record
 version: 1.0.0
-status: draft
+status: final
 created: "2026-12-22"
 updated: "2026-12-22"
 sources:
@@ -15,7 +15,7 @@ sources:
 
 ## Status
 
-Proposed, 2026-12-22. The author chose go-toml v2 on 2026-12-22; this record waits for the author to accept it. It is Shelf's first INV-15 dependency record and answers the TOML row of the architecture's deferred decisions. It covers E01-REQ-01.
+Accepted by the author, 2026-12-22. It is Shelf's first INV-15 dependency record and answers the TOML row of the architecture's deferred decisions. It covers E01-REQ-01.
 
 ## Context
 

@@ -2,7 +2,7 @@
 title: "ADR: Shelf vendors htmx 2.0.11, pinned by SHA-256"
 template: decision-record
 version: 1.0.0
-status: draft
+status: final
 created: "2026-12-22"
 updated: "2026-12-22"
 sources:
@@ -16,7 +16,7 @@ sources:
 
 ## Status
 
-Proposed, 2026-12-22. The author chose release 2.0.11 on 2026-12-22; this record waits for the author to accept it. It answers the "Pinned htmx version" row of the architecture's deferred decisions and covers E01-REQ-02.
+Accepted by the author, 2026-12-22. It answers the "Pinned htmx version" row of the architecture's deferred decisions and covers E01-REQ-02.
 
 ## Context
 
