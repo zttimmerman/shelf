@@ -58,7 +58,7 @@ Uploads are written to a temp file inside the destination directory (through `fs
 - *Enforced by:* upload interruption and limit tests. *Threats:* T4, D1.
 
 ### INV-13 — Everything that changes state is audited
-Every mutation, login, logout, failed login, share creation and break-glass use writes one JSON line: timestamp, request ID, `sub`, source IP, action, root, path, result. The log file is opened append-only.
+Every mutation, login, logout, failed login, share creation and break-glass use writes one JSON line: timestamp, request ID, `sub`, source IP, action, root, path, result. The line goes to the audit log file and to stdout; while the file cannot be written, the stdout line is the record, and the action fails only if neither copy can be written. The log file is always opened append-only. (Amended 2026-12-23 by the [audit rotation ADR](../_bmad-output/initiative-shelf-v1/decision-record-audit-rotation/decision-record-audit-rotation.md).)
 - *Enforced by:* the route-audit test (mutating routes must emit an audit event). *Threats:* R1, R2.
 
 ### INV-14 — Secrets never leak

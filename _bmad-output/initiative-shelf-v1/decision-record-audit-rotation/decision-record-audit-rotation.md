@@ -2,7 +2,7 @@
 title: "ADR: Shelf rotates its audit log by size and keeps 9 rotated files"
 template: decision-record
 version: 1.0.0
-status: draft
+status: final
 created: "2026-12-23"
 updated: "2026-12-23"
 sources:
@@ -16,11 +16,11 @@ sources:
 
 ## Status
 
-Proposed, 2026-12-23. It answers the "Audit log rotation and retention" row of the architecture's deferred decisions and covers E01-REQ-05. Story 6 builds the writer to these rules and tests them. The author answered its questions on 2026-12-23 (see [Author answers](#author-answers-2026-12-23)), and the record now follows those answers. It stays Proposed until the author accepts it.
+Accepted by the author, 2026-12-23. It answers the "Audit log rotation and retention" row of the architecture's deferred decisions and covers E01-REQ-05. Story 6 builds the writer to these rules and tests them. The author's answers are in [Author answers](#author-answers-2026-12-23). This record amends INV-13 so the stdout copy counts while the file cannot be written.
 
 ## Context
 
-- [INV-13](../../../docs/security-invariants.md#inv-13--everything-that-changes-state-is-audited) requires one JSON line per audited event (timestamp, request ID, `sub`, source IP, action, root, path, result) in a file opened append-only. This record does not change the fields or the invariant's text. It does rely on one reading of INV-13 while the file side fails (see [How this meets INV-13](#how-this-meets-inv-13)), which the author must accept with this record or settle by amending INV-13.
+- [INV-13](../../../docs/security-invariants.md#inv-13--everything-that-changes-state-is-audited) requires one JSON line per audited event (timestamp, request ID, `sub`, source IP, action, root, path, result) in a file opened append-only. This record does not change the fields. It amends the invariant's text so that, while the file cannot be written, the stdout copy is the event's line (see [How this meets INV-13](#how-this-meets-inv-13)).
 - The [architecture](../arch-spine-shelf-v1/arch-spine-shelf-v1.md#consistency-conventions) puts the audit log in its own file under `/config`, written through `state`. `state` is the [INV-01](../../../docs/security-invariants.md#inv-01--all-filesystem-access-goes-through-internalfsroot) exception for Shelf's own files and never receives a request-derived path. Ordinary logs are `log/slog` JSON on stdout.
 - Without rotation the file grows until `/config` fills. On Unraid, `/config` is usually the appdata share, which other containers use too.
 - Threat R2 in the [threat model](../threat-model.md) is audit log tampering by the app user. Its planned control is the append-only open, plus a recommendation to ship logs to journald or a remote sink.
@@ -133,7 +133,7 @@ v1 fails open, with one guard.
 ### How this meets INV-13
 
 - **What holds:** every audited event writes one JSON line with every INV-13 field: always to stdout, and to the file whenever file auditing is on. Whenever the log file is open, it is open append-only (`O_WRONLY|O_APPEND`). An event that can write neither copy fails, so no event goes unrecorded. Fail open changes neither the fields nor the open flags.
-- **What is a reading, not plain text:** INV-13 says "writes one JSON line" and "The log file is opened append-only", which plainly means a file. While the file side fails, an event's only line is the stdout copy. Treating that as meeting INV-13 is an interpretation. The author must accept it explicitly with this record, or amend INV-13's wording (an ADR the user reviews, as `docs/security-invariants.md` requires). See item 6 under [Author answers](#author-answers-2026-12-23).
+- **What is a reading, not plain text:** INV-13 says "writes one JSON line" and "The log file is opened append-only", which plainly means a file. While the file side fails, an event's only line is the stdout copy. Treating that as meeting INV-13 is an interpretation. The author chose to amend INV-13's wording with this record (2026-12-23) rather than rely on that reading. See item 6 under [Author answers](#author-answers-2026-12-23).
 - **INV-11 is not involved:** INV-11 covers auth modes and insecure config combinations. Audit setup is neither, so starting with file auditing off does not touch it.
 
 ### Off-box copy (R2)
@@ -304,14 +304,14 @@ Story 6's audit tests:
 
 ## Author answers (2026-12-23)
 
-The record is still Proposed until the author accepts it.
+The author accepted the record with these answers on 2026-12-23.
 
 1. **Numbers:** keep the 10 MiB trigger and 9 rotated files, 100 MiB in all.
 2. **Fail closed or open:** fail open for v1, with the guard that at least one copy is written ([Failure rule](#failure-rule)); fail closed stays a future option.
 3. **Stdout copy:** yes, every entry also goes to stdout.
 4. **Off-box route:** the existing Appdata Backup plugin on `/config`, off-box only if its destination is off the server; the Docker `syslog` driver over `tcp+tls` is optional.
 5. **Refusal flood:** keep one entry per refusal; E01-REQ-21 is unchanged and the flood risk stays under [Consequences](#consequences).
-6. **Open: reading of INV-13.** While the file side fails, the stdout copy is an event's only line. Accept that this meets INV-13's "writes one JSON line" and "The log file is opened append-only" (see [How this meets INV-13](#how-this-meets-inv-13)), or amend INV-13's wording.
+6. **INV-13 amended.** INV-13 now says the line goes to the audit log file and to stdout, and that while the file cannot be written the stdout line is the record. The file, whenever open, is opened append-only.
 
 ## Links
 
