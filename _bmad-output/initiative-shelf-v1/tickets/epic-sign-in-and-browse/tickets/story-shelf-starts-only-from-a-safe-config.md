@@ -106,3 +106,5 @@ Verify: run Shelf with each bad config from the test set and watch it refuse; ru
 
 - High risk: one check beyond the criteria — run `bmad-review` with the security lens on the config schema doc before story 6 starts, since every epic depends on it.
 - Assumption: the default files port is 8443 and the default app port is chosen by the builder; both are config values.
+- From 1.2 (author, 2026-12-23): add optional config key app_port (default 443) beside files_port; the app origin and the INV-07 Origin check use host + app_port.
+- From 1.2 (2026-12-23): carry the work in decision-record-dev-identity-stand-in.md, section Follow-up for other tickets (app_port tests; give the listener key a distinct name, e.g. app_listen_port).
