@@ -3,15 +3,18 @@ id: 7
 type: story
 title: "Shelf runs as one container on Unraid 7"
 parent: epic-sign-in-and-browse
-covers: [E01-REQ-33, E01-REQ-34, E01-REQ-35, E01-REQ-36, E01-REQ-37, E01-REQ-38, E01-REQ-39, E01-REQ-41]
+covers: [E01-REQ-33, E01-REQ-34, E01-REQ-35, E01-REQ-36, E01-REQ-37, E01-REQ-38, E01-REQ-39, E01-REQ-41, E01-REQ-54, E01-REQ-55, E01-REQ-56, E01-REQ-57]
 okrs: [OKR-1, OKR-2]
 invariants: [INV-02, INV-10, INV-11]
 context:
   - _bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md
   - _bmad-output/initiative-shelf-v1/threat-model.md
   - docs/security-invariants.md
+  - _bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md
+  - _bmad-output/initiative-shelf-v1/decision-record-landlock/decision-record-landlock.md
+  - _bmad-output/initiative-shelf-v1/decision-record-audit-rotation/decision-record-audit-rotation.md
 after: [6]
-refined: true
+refined: false
 hitl: true
 risk: high
 ---
@@ -20,7 +23,7 @@ risk: high
 
 ## Description
 
-One image runs the official `tailscaled` and Shelf under a small init, and the author installs it on their Unraid 7 server with Tailscale Serve on ports 443 and 8443. This proves AD-2's unchecked parts: sign-in, certificates and two Serve ports on Unraid. The author installs the container, signs the device in to Tailscale and runs the on-server checks.
+One image runs the official `tailscaled` and Shelf under a small init, and the author installs it on their Unraid 7 server with Tailscale Serve on ports 443 and 8443. This proves AD-2's unchecked parts: sign-in, certificates and two Serve ports on Unraid. It fixes the `/config` layout, proves the production image holds no stand-in, and writes the install notes. The author installs the container, signs the device in to Tailscale and runs the on-server checks.
 
 ## Requirements
 
@@ -39,12 +42,35 @@ One image runs the official `tailscaled` and Shelf under a small init, and the a
 - **E01-REQ-39 — Dropped privileges:** The Unraid template shall drop all capabilities and set `no-new-privileges` (E2).
 - **E01-REQ-39 — Read-only mounts:** The Unraid template shall mount each folder read-only unless a rule grants `modify` on it.
 - **E01-REQ-41 (OKR-2) — Interim install time:** WHEN the author first installs Shelf, the author shall record minutes from adding the container to seeing the folder list.
+- **E01-REQ-36 — Tested on the production image:** The compose CI test for E01-REQ-36 shall run against the production image, without the stand-in.
+- **E01-REQ-54 — Production Dockerfile:** The production Dockerfile shall build only `./cmd/shelf`, with story 5's release build command.
+- **E01-REQ-54 — Image files:** WHEN the production image holds a path with `standin` or `deploy/dev`, or a stand-in marker string, check X-8 shall fail CI.
+- **E01-REQ-54 — Image config:** WHEN the production image's entrypoint, command, environment, ports or labels name the stand-in or `STANDIN_`, check X-9 shall fail CI.
+- **E01-REQ-54 — Same change:** The change that adds the production Dockerfile shall add X-8 and X-9 to `deploy/ci/check-release-exclusion.sh`.
+- **E01-REQ-54 — Copied-out binary:** CI shall run checks X-2 and X-4 to X-6 on the Shelf binary copied out of the production image.
+- **E01-REQ-54 — Dev stack moved:** The dev compose stack shall build Shelf from the production Dockerfile.
+- **E01-REQ-54 — Dev build removed:** This story's change shall delete story 6's dev-only Shelf build file.
+- **E01-REQ-55 — Config not Shelf's:** The image and install notes shall make `/config/shelf.toml` owned by a user other than Shelf's, at mode 0644 (E2).
+- **E01-REQ-55 — State subfolder:** Shelf shall write only inside its state subfolder of `/config`, never directly in `/config`.
+- **E01-REQ-55 — Tailscale subfolder:** The container shall keep Tailscale's state in its own subfolder of `/config`, apart from Shelf's state subfolder.
+- **E01-REQ-55 — Layout recorded:** The story shall fix the `/config` subfolder names and amend the spine's mounts table and `state` row to name them.
+- **E01-REQ-56 (R2) — Off-box copy:** The install notes shall name an Appdata Backup of `/config` as the off-box audit copy only when its destination is off the server.
+- **E01-REQ-56 — Backup retention:** The install notes shall state that the backup plugin's retention setting limits the off-box audit history.
+- **E01-REQ-56 — Backup stop:** The install notes shall state that the backup plugin stops the container, which ends sessions until the next request signs in again.
+- **E01-REQ-56 — Rotated files:** The install notes shall tell the operator never to move or delete rotated audit files.
+- **E01-REQ-56 — Docker log settings:** The install notes shall name Unraid's Docker log size and file-count settings, which can drop stdout audit lines.
+- **E01-REQ-56 — Non-blocking mode:** The install notes shall warn against Docker's `mode=non-blocking` log option, which can drop audit lines.
+- **E01-REQ-56 — Optional syslog:** The install notes shall give the optional Docker `syslog` log driver over `tcp+tls`, with the audit ADR's example options.
+- **E01-REQ-56 — Syslog down:** The install notes shall warn that an unreachable `tcp` or `tcp+tls` syslog host stops the container from starting.
+- **E01-REQ-56 — No UDP:** The install notes shall warn against `udp://` syslog, which drops entries silently and sends them unencrypted.
+- **E01-REQ-57 — Unraid Tailscale check:** WHEN the author first installs Shelf, the story shall record whether Unraid 7's per-container Tailscale integration serves 443 and 8443 to Shelf's loopback listeners.
 
 ## Invariants & Boundaries
 
 - Binding invariants: `INV-02` (no process execution inside Shelf), `INV-10` (trusted proxies), `INV-11` (fail closed: the container exits if either process does)
-- Threat rows and their negative tests here: S1 (port unreachable from another container), E2 (unprivileged users).
-- Must not change: Shelf's listeners stay on localhost (story 5). No setup guide (E05) and no signed release (E05).
+- Threat rows and their negative tests here: S1 (port unreachable from another container, run on the production image), S5 (production image holds no stand-in), E2 (unprivileged users, `shelf.toml` not writable by Shelf), R2 (install notes for the off-box copy).
+- Must not change: Shelf's listeners stay on localhost (story 5); the release build command (story 5); the audit writer (story 6). No setup guide (E05) and no signed release (E05).
+- Must not decide alone: dropping `tailscaled` from the image amends AD-2 and goes to the architect (Notes).
 
 ## Verification
 
@@ -55,15 +81,22 @@ One image runs the official `tailscaled` and Shelf under a small init, and the a
 | E01-REQ-35 | Author's phone opens `https://<host>/` | Folder list for the author's account; valid certificate | Author, on the Unraid server |
 | E01-REQ-35 | `https://<host>:8443/anything` | 404 from Shelf | Author, on the Unraid server |
 | E01-REQ-35 | Container restart | Both ports still served | Author, on the Unraid server |
-| E01-REQ-36 (S1) | `curl` with a forged identity header from another container on the same Docker network | Connection refused | Author runs the command on the Unraid server; same test in compose CI |
+| E01-REQ-36 (S1) | `curl` with a forged identity header from another container on the same Docker network | Connection refused | Author runs the command on the Unraid server; same test in compose CI on the production image, no stand-in |
 | E01-REQ-14 on Unraid | A second, unlisted Tailscale account | Refused | Author, on the Unraid server |
 | E01-REQ-37 | `docker image inspect` | Size ≤ 60 MB | CI check |
 | E01-REQ-38 | Idle for 5 minutes after startup | RSS ≤ 100 MB | `docker stats` on Unraid |
 | E01-REQ-39 | Template with one view-only folder | That mount is `ro` | Inspect the template and `docker inspect` |
 | E01-REQ-39 (E2) | `docker inspect` of the running container | Bridge network; `CapDrop` ALL; `no-new-privileges` | Author, on the Unraid server |
 | E01-REQ-41 | First install | Minutes recorded in this story's Notes | Author |
+| E01-REQ-54 (S5) | Production image built in CI | X-8 and X-9 print `ok`; X-2 and X-4 to X-6 pass on the copied-out binary | CI |
+| E01-REQ-54 (S5) | Fixture image with a file under `deploy/dev`; fixture image with a `STANDIN_LOGIN` environment entry | X-8 fails; X-9 fails | CI self-test |
+| E01-REQ-54 | `docker compose up` after the change | Dev stack runs Shelf from the production Dockerfile; no dev-only Shelf build file remains | Manual run and repo check |
+| E01-REQ-55 (E2) | `stat` inside the running container; Shelf's user tries to write and to `chmod` `shelf.toml` | Owner is not Shelf's uid, mode 0644; both attempts refused | Author, on the Unraid server; same check in compose CI |
+| E01-REQ-55 | `/config` after a sign-in and a restart | No file Shelf wrote sits directly in `/config`; Tailscale state is in its own subfolder | Compose CI and author |
+| E01-REQ-56 (R2) | Install notes | Each named item present: off-box destination, retention, container stop, rotated files, Docker log settings, `mode=non-blocking`, syslog `tcp+tls`, down host, no `udp` | Review checklist |
+| E01-REQ-57 | First install | The finding recorded in this story's Notes, with the Unraid version | Author |
 
-Verify: on the author's Unraid server, the author's listed account sees its folders over Tailscale, an unlisted account is refused, and a forged-header request from another container cannot connect.
+Verify: on the author's Unraid server, the author's listed account sees its folders over Tailscale, an unlisted account is refused, a forged-header request from another container cannot connect, and Shelf's user cannot write `shelf.toml`.
 
 ## References
 
@@ -71,15 +104,16 @@ Verify: on the author's Unraid server, the author's listed account sees its fold
 - architecture — _bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md (AD-2), section Structural seed and operations (limits, mounts)
 - security — _bmad-output/initiative-shelf-v1/threat-model.md, section Spoofing (S1) and Elevation of privilege (E2)
 - security — docs/security-invariants.md, INV-02, INV-10, INV-11
+- decision — _bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md, sections How production excludes it, Negative tests and Follow-up for other tickets
+- decision — _bmad-output/initiative-shelf-v1/decision-record-landlock/decision-record-landlock.md, sections Rule set (why `/config` is split) and Consequences
+- decision — _bmad-output/initiative-shelf-v1/decision-record-audit-rotation/decision-record-audit-rotation.md, sections Files, Failure rule and Off-box copy (R2)
 
 ## Notes
 
 - The install notes also state the threat model's accepted risks: roots must not be writable by untrusted local users (hard links), mount points inside a root are followed, a signed-in unlocked device has its account's access, and the audit log should be shipped off the server (R2). The setup guide (E05) carries them forward.
 - The author's steps: install the container from the template, sign the device in to Tailscale, run the Serve commands, and run the on-server checks above.
 - High risk: one check beyond the criteria — if two Serve ports do not work on Unraid, stop and take it to the architect before story 8; AD-2 depends on it.
-- From 1.3 (author, 2026-12-23): the kernel has no Landlock, so enforce the /config split by file ownership: tailscaled and Shelf run as different users; the Shelf user does not own shelf.toml or Tailscale's state.
-- From 1.4 (author, 2026-12-23): install notes cover Appdata Backup of /config (includes /config/audit/) as the off-box audit copy; Docker syslog over tcp+tls is optional.
-- Correction to the 1.3 note above (2026-12-23): one container run with --user cannot give tailscaled and Shelf different uids. Do now: shelf.toml owned by another user (e.g. root), mode 0644; Shelf writes only under its state subfolder; Tailscale state in its own subfolder. Separating Tailscale state by uid is open for this story and the author.
-- From 1.2 (2026-12-23): carry the work in decision-record-dev-identity-stand-in.md, section Follow-up for other tickets (replace the dev build; image checks X-8, X-9; strip with -s -w).
-- From the author (2026-12-23): check whether Unraid 7's per-container 'Use Tailscale' switch (with Serve) can serve both app 443 and files 8443 and forwards to Shelf over 127.0.0.1. If yes, consider dropping tailscaled from Shelf's image (amends AD-2); that would also settle Tailscale-state access by Shelf's uid.
-- From 1.4 (2026-12-23): install notes name Unraid's Docker log size/rotation settings and warn against Docker log mode=non-blocking (it can drop audit lines on stdout).
+- Refined 2026-12-23: carries the follow-ups for this story from the stand-in ADR (E01-REQ-36, E01-REQ-54), the Landlock ADR (E01-REQ-55) and the audit rotation ADR (E01-REQ-56), plus the author's Unraid Tailscale check (E01-REQ-57). The stripped release flags (`-s -w`) land in story 5's release build command (E01-REQ-47), which this story's Dockerfile uses.
+- Open question: separating Tailscale's state from Shelf by uid. One container run with `--user` cannot give `tailscaled` and Shelf different uids (Landlock ADR, Consequences). Until settled, Shelf's uid can read Tailscale's state on this kernel. For the author, after the E01-REQ-57 check.
+- Open question: if Unraid 7's per-container Tailscale integration serves both ports to Shelf over `127.0.0.1`, should Shelf's image drop `tailscaled`? That amends AD-2 (and E01-REQ-33 to E01-REQ-35), so it goes to the architect with the finding; it would also settle the uid question above.
+- Open question: the audit directory's path inside the `/config` layout this story fixes. See the epic's Source conflict line.

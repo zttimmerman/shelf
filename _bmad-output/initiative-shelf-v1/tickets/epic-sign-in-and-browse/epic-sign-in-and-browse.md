@@ -55,7 +55,7 @@ Binding as written in [docs/security-invariants.md](../../../../docs/security-in
 - **INV-14 — No leaked secrets:** Shelf shall keep cookies, tokens and file contents out of logs and client errors.
 - **INV-15 — Minimal dependencies:** Shelf shall add a direct dependency only through an accepted ADR and the `depguard` allowlist.
 
-Threat rows this epic owns, with negative tests in the stories: S1, S4, S5, S7, T1, T2, T3 (middleware only), R2, I1, I3, I4, I5, D2, E1, E2, E3.
+Threat rows this epic owns, with negative tests in the stories: S1, S4, S5, S7, T1, T2, T3 (middleware only), T5 (dependency pins and the vendored htmx checksum only), R2, I1, I3, I4, I5, D2, E1, E2, E3.
 
 ## Requirements
 
@@ -77,6 +77,11 @@ Startup and config (AD-2, conventions):
 - **E01-REQ-11 — Startup time:** WHEN Shelf starts, Shelf shall have both listeners ready within 2 s.
 - **E01-REQ-42 — Config not writable by others:** IF `/config/shelf.toml` is group- or world-writable, THEN Shelf shall refuse to start and log the fix.
 - **E01-REQ-12 (OKR-5) — Request log:** WHEN Shelf finishes a request, Shelf shall log one JSON line with request ID, route, status and duration.
+- **E01-REQ-44 — Pinned strict parser:** Shelf shall decode its config only through go-toml v2.4.3 with unknown fields disallowed, as the TOML parser ADR sets.
+- **E01-REQ-45 — Pinned htmx served locally:** Shelf shall serve the htmx ADR's pinned file from `/static` only, with that ADR's `htmx-config` settings on every app page.
+- **E01-REQ-46 — App port:** Shelf shall build the app origin from `host` and an optional `app_port`, default 443, distinct from `files_port` and the listener port key.
+- **E01-REQ-47 — Release build:** Shelf's release build shall use `CGO_ENABLED=0`, `GOWORK=off`, `-trimpath` and `-ldflags="-s -w"`, with no build tags.
+- **E01-REQ-48 — Own config warned:** IF `/config/shelf.toml` is owned by Shelf's effective uid, THEN Shelf shall log one startup warning and start.
 
 Sign-in (CAP-1, AD-3, AD-5):
 
@@ -90,6 +95,11 @@ Sign-in (CAP-1, AD-3, AD-5):
 - **E01-REQ-20 — Unpermitted folder looks absent:** IF an account requests a named folder its rules do not grant, THEN Shelf shall answer 404.
 - **E01-REQ-21 — Sign-in audit:** WHEN Shelf creates a session or refuses an identity, Shelf shall write one audit entry with timestamp, request ID, login, source IP, action and result.
 - **E01-REQ-22 — Generic errors:** IF a request fails, THEN Shelf shall show a short message with the request ID and log the details server-side.
+- **E01-REQ-49 — Identity stand-in:** The dev stack's stand-in shall be a standard-library proxy in its own module that sets identity headers only from its settings.
+- **E01-REQ-50 — Release exclusion checks:** IF a release build could link, hold or enable the stand-in, THEN the stand-in ADR's exclusion checks shall fail CI.
+- **E01-REQ-51 — Audit rotation:** Shelf shall rotate the audit log before it passes 10 MiB and keep the newest 9 rotated files, as the audit rotation ADR sets.
+- **E01-REQ-52 — Audit fails open:** IF the audit file cannot be written, THEN Shelf shall keep the stdout copy as the record, failing the action only if both fail.
+- **E01-REQ-53 — Single audit writer:** IF another process holds the audit lock, THEN Shelf shall start with file auditing off and leave the audit files untouched.
 
 Browse and sort (CAP-2):
 
@@ -119,6 +129,10 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 - **E01-REQ-39 — Unraid template:** The Unraid template shall mount `/config` read-write and one `/data/{folder}` per named folder, read-only unless a rule grants modify.
 - **E01-REQ-40 — Development stack:** The docker-compose development stack shall start Shelf with the identity stand-in and sample folders.
 - **E01-REQ-41 (OKR-2) — Interim install time:** WHEN the author first installs Shelf on Unraid, the story shall record minutes from adding the container to seeing the folder list.
+- **E01-REQ-54 — Image holds no stand-in:** IF the production image or its Shelf binary holds stand-in files, strings or settings, THEN the exclusion checks shall fail CI.
+- **E01-REQ-55 — `/config` split:** The container shall keep `shelf.toml` unwritable by Shelf, Shelf's writes in its state subfolder, and Tailscale's state in its own subfolder.
+- **E01-REQ-56 (R2) — Audit copy notes:** The install notes shall name the off-box audit copy and the Docker log settings that can drop stdout audit lines.
+- **E01-REQ-57 — Unraid Tailscale check:** WHEN the author first installs Shelf, the story shall record whether Unraid 7's per-container Tailscale integration can serve both ports.
 
 ## Story Coverage Matrix
 
@@ -128,9 +142,9 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 | **2** | ADR: development identity stand-in | E01-REQ-03 | INV-10, INV-11, INV-15 | — |
 | **3** | Landlock tested on the author's Unraid kernel, decided by ADR | E01-REQ-04 | INV-01 | — |
 | **4** | ADR: audit log rotation and retention | E01-REQ-05 | INV-13 | — |
-| **5** | Shelf starts only from a safe config, with both listeners and the CI gates | E01-REQ-06 … E01-REQ-12, E01-REQ-42 | INV-01, INV-02, INV-03, INV-06, INV-07, INV-11, INV-14, INV-15 | OKR-5 |
-| **6** | A listed account signs in and sees only its permitted folders, in the dev stack | E01-REQ-13 … E01-REQ-22, E01-REQ-40 | INV-03, INV-06, INV-08, INV-10, INV-13, INV-14 | — |
-| **7** | Shelf runs as one container on the author's Unraid 7 server | E01-REQ-33 … E01-REQ-39, E01-REQ-41 | INV-02, INV-10, INV-11 | OKR-1, OKR-2 |
+| **5** | Shelf starts only from a safe config, with both listeners and the CI gates | E01-REQ-06 … E01-REQ-12, E01-REQ-42, E01-REQ-44 … E01-REQ-48 | INV-01, INV-02, INV-03, INV-06, INV-07, INV-11, INV-14, INV-15 | OKR-5 |
+| **6** | A listed account signs in and sees only its permitted folders, in the dev stack | E01-REQ-13 … E01-REQ-22, E01-REQ-40, E01-REQ-49 … E01-REQ-53 | INV-03, INV-06, INV-08, INV-10, INV-13, INV-14 | — |
+| **7** | Shelf runs as one container on the author's Unraid 7 server | E01-REQ-33 … E01-REQ-39, E01-REQ-41, E01-REQ-54 … E01-REQ-57 | INV-02, INV-10, INV-11 | OKR-1, OKR-2 |
 | **8** | Browse and sort a permitted folder, confined by `fsroot` | E01-REQ-23 … E01-REQ-28 | INV-01, INV-03, INV-04, INV-06 | OKR-5 |
 | **9** | Search file names across a folder and its subfolders | E01-REQ-29 … E01-REQ-32, E01-REQ-43 | INV-01, INV-03, INV-04 | OKR-5 |
 
@@ -138,7 +152,7 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 
 - On the author's Unraid 7 server, an unlisted Tailscale account is refused and a listed one sees only its permitted folders (PRD check for E01).
 - A 1,000-file folder lists within 2 s on the author's server (OKR-5 Passable), timed from the request log.
-- The negative tests for S1, S4, S5, S7, T1, T2, T3, R2, I1, I3, I4, I5, D2, E1, E2 and E3 run on every build and pass.
+- The negative tests for S1, S4, S5, S7, T1, T2, T3, T5 (pins only), R2, I1, I3, I4, I5, D2, E1, E2 and E3 run on every build and pass.
 - The route-audit test, `forbidigo`, `depguard`, `govulncheck` and `gosec` gates pass in CI.
 - The five E01 ADRs (TOML parser, htmx pin, identity stand-in, Landlock, audit rotation) are accepted by the author.
 - The image meets the spine's limits: ≤ 60 MB, ≤ 100 MB idle memory, ≤ 2 s to listeners ready; an interim install time is recorded (OKR-2).
@@ -159,6 +173,11 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 - architecture — _bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md (AD-2, AD-3, AD-5, Consistency conventions, Structural seed and operations, Explicitly deferred decisions)
 - decision — _bmad-output/initiative-shelf-v1/decision-record-csp-files-port/decision-record-csp-files-port.md
 - decision — _bmad-output/initiative-shelf-v1/decision-record-viewing-links/decision-record-viewing-links.md
+- decision — _bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md
+- decision — _bmad-output/initiative-shelf-v1/decision-record-htmx-pin/decision-record-htmx-pin.md
+- decision — _bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md
+- decision — _bmad-output/initiative-shelf-v1/decision-record-landlock/decision-record-landlock.md
+- decision — _bmad-output/initiative-shelf-v1/decision-record-audit-rotation/decision-record-audit-rotation.md
 - security — _bmad-output/initiative-shelf-v1/threat-model.md, section Findings (STRIDE)
 - security — docs/security-invariants.md
 
@@ -179,3 +198,5 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
   - Sort keys are name, size and modified time, each ascending or descending, folders first; default name ascending.
   - Search matches names case-insensitively, stops at 500 results or 10 s of walking, and says when it stopped early (E01-REQ-43).
   - No UX run and no `arch-epic` for E01; signed, reproducible release images stay in E05.
+- 2026-12-23 — stories 5, 6 and 7 refined from the follow-ups of the five E01 ADRs (E01-REQ-44 … E01-REQ-57); each ADR obligation lands in one story. They await the author's approval (`refined: false`).
+- Source conflict: the audit rotation ADR (Files) fixes the audit directory at `/config/audit/`; the Landlock ADR (Rule set) puts the audit log in Shelf's state directory (example `/config/state`), the only read-write part of `/config`, and leaves the names to story 7. Either `/config/audit/` sits outside the Landlock rule set or the audit directory moves under the state directory. Blocks E01-REQ-51 and E01-REQ-55 until a `Decision:` line settles it.
