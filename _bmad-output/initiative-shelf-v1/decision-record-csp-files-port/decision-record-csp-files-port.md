@@ -4,7 +4,7 @@ template: decision-record
 version: 1.0.0
 status: final
 created: "2026-12-22"
-updated: "2026-12-22"
+updated: "2026-12-23"
 sources:
   - ../../../docs/security-invariants.md
   - ../threat-model.md
@@ -38,7 +38,7 @@ Accepted by the author, 2026-12-22, on the condition that it opens no XSS path; 
 | D. Do nothing | No change | Viewing is download-only; CAP-3 and CAP-4 fail, and so does OKR-3 |
 
 ## Decision
-We will add `img-src 'self' <files origin>` and `media-src 'self' <files origin>` to the app page policy. Every other directive stays as INV-06 states it. `<files origin>` is the exact scheme, host and port of the files listener, for example `https://shelf.example.ts.net:8443`. Shelf builds it at startup from two config values, `host` (the Tailscale name) and `files_port` (default 8443). The same `host` gives the app origin for the INV-07 `Origin` check. Shelf refuses to start if `host` is missing (INV-11). The config never lists individual files.
+We will add `img-src 'self' <files origin>` and `media-src 'self' <files origin>` to the app page policy. Every other directive stays as INV-06 states it. `<files origin>` is the exact scheme, host and port of the files listener, for example `https://shelf.example.ts.net:8443`. Shelf builds it at startup from two config values, `host` (the Tailscale name) and `files_port` (default 8443). The same `host`, with the optional `app_port` (default 443), gives the app origin for the INV-07 `Origin` check. (Amended 2026-12-23 by the author, with the [development identity stand-in record](../decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md); the CSP itself is unchanged.) Shelf refuses to start if `host` is missing (INV-11). The config never lists individual files.
 
 Option A wins because it allows only passive loads from one origin, and passive loads cannot run script. Option B breaks INV-05. Option C costs more and protects nothing extra, because the files port already sends `CSP: sandbox`.
 
