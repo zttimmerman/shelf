@@ -14,7 +14,7 @@ context:
   - _bmad-output/initiative-shelf-v1/decision-record-landlock/decision-record-landlock.md
   - _bmad-output/initiative-shelf-v1/decision-record-audit-rotation/decision-record-audit-rotation.md
 after: [6]
-refined: false
+refined: true
 hitl: true
 risk: high
 ---
@@ -43,15 +43,15 @@ One image runs the official `tailscaled` and Shelf under a small init, and the a
 - **E01-REQ-39 — Read-only mounts:** The Unraid template shall mount each folder read-only unless a rule grants `modify` on it.
 - **E01-REQ-41 (OKR-2) — Interim install time:** WHEN the author first installs Shelf, the author shall record minutes from adding the container to seeing the folder list.
 - **E01-REQ-36 — Tested on the production image:** The compose CI test for E01-REQ-36 shall run against the production image, without the stand-in.
-- **E01-REQ-54 — Production Dockerfile:** The production Dockerfile shall build only `./cmd/shelf`, with story 5's release build command.
+- **E01-REQ-54 — Production Dockerfile:** The production Dockerfile shall build only `./cmd/shelf`, with story 10's release build command.
 - **E01-REQ-54 — Image files:** WHEN the production image holds a path with `standin` or `deploy/dev`, or a stand-in marker string, check X-8 shall fail CI.
 - **E01-REQ-54 — Image config:** WHEN the production image's entrypoint, command, environment, ports or labels name the stand-in or `STANDIN_`, check X-9 shall fail CI.
 - **E01-REQ-54 — Same change:** The change that adds the production Dockerfile shall add X-8 and X-9 to `deploy/ci/check-release-exclusion.sh`.
 - **E01-REQ-54 — Copied-out binary:** CI shall run checks X-2 and X-4 to X-6 on the Shelf binary copied out of the production image.
 - **E01-REQ-54 — Dev stack moved:** The dev compose stack shall build Shelf from the production Dockerfile.
-- **E01-REQ-54 — Dev build removed:** This story's change shall delete story 6's dev-only Shelf build file.
+- **E01-REQ-54 — Dev build removed:** This story's change shall delete story 11's dev-only Shelf build file.
 - **E01-REQ-55 — Config not Shelf's:** The image and install notes shall make `/config/shelf.toml` owned by a user other than Shelf's, at mode 0644 (E2).
-- **E01-REQ-55 — State subfolder:** Shelf shall write only inside its state subfolder of `/config`, never directly in `/config`.
+- **E01-REQ-55 — State subfolder:** Shelf shall write only inside its state subfolder of `/config`, which holds `<state dir>/audit/`, never directly in `/config`.
 - **E01-REQ-55 — Tailscale subfolder:** The container shall keep Tailscale's state in its own subfolder of `/config`, apart from Shelf's state subfolder.
 - **E01-REQ-55 — Layout recorded:** The story shall fix the `/config` subfolder names and amend the spine's mounts table and `state` row to name them.
 - **E01-REQ-56 (R2) — Off-box copy:** The install notes shall name an Appdata Backup of `/config` as the off-box audit copy only when its destination is off the server.
@@ -69,7 +69,7 @@ One image runs the official `tailscaled` and Shelf under a small init, and the a
 
 - Binding invariants: `INV-02` (no process execution inside Shelf), `INV-10` (trusted proxies), `INV-11` (fail closed: the container exits if either process does)
 - Threat rows and their negative tests here: S1 (port unreachable from another container, run on the production image), S5 (production image holds no stand-in), E2 (unprivileged users, `shelf.toml` not writable by Shelf), R2 (install notes for the off-box copy).
-- Must not change: Shelf's listeners stay on localhost (story 5); the release build command (story 5); the audit writer (story 6). No setup guide (E05) and no signed release (E05).
+- Must not change: Shelf's listeners stay on localhost (story 5); the release build command (story 10); the stand-in and exclusion checks (story 11); the audit writer (story 12). No setup guide (E05) and no signed release (E05).
 - Must not decide alone: dropping `tailscaled` from the image amends AD-2 and goes to the architect (Notes).
 
 ## Verification
@@ -113,7 +113,7 @@ Verify: on the author's Unraid server, the author's listed account sees its fold
 - The install notes also state the threat model's accepted risks: roots must not be writable by untrusted local users (hard links), mount points inside a root are followed, a signed-in unlocked device has its account's access, and the audit log should be shipped off the server (R2). The setup guide (E05) carries them forward.
 - The author's steps: install the container from the template, sign the device in to Tailscale, run the Serve commands, and run the on-server checks above.
 - High risk: one check beyond the criteria — if two Serve ports do not work on Unraid, stop and take it to the architect before story 8; AD-2 depends on it.
-- Refined 2026-12-23: carries the follow-ups for this story from the stand-in ADR (E01-REQ-36, E01-REQ-54), the Landlock ADR (E01-REQ-55) and the audit rotation ADR (E01-REQ-56), plus the author's Unraid Tailscale check (E01-REQ-57). The stripped release flags (`-s -w`) land in story 5's release build command (E01-REQ-47), which this story's Dockerfile uses.
+- Refined 2026-12-23: carries the follow-ups for this story from the stand-in ADR (E01-REQ-36, E01-REQ-54), the Landlock ADR (E01-REQ-55) and the audit rotation ADR (E01-REQ-56), plus the author's Unraid Tailscale check (E01-REQ-57). The stripped release flags (`-s -w`) land in story 10's release build command (E01-REQ-47), which this story's Dockerfile uses.
 - Open question: separating Tailscale's state from Shelf by uid. One container run with `--user` cannot give `tailscaled` and Shelf different uids (Landlock ADR, Consequences). Until settled, Shelf's uid can read Tailscale's state on this kernel. For the author, after the E01-REQ-57 check.
 - Open question: if Unraid 7's per-container Tailscale integration serves both ports to Shelf over `127.0.0.1`, should Shelf's image drop `tailscaled`? That amends AD-2 (and E01-REQ-33 to E01-REQ-35), so it goes to the architect with the finding; it would also settle the uid question above.
-- Open question: the audit directory's path inside the `/config` layout this story fixes. See the epic's Source conflict line.
+- Decision: 2026-12-23 — the author put the audit folder inside Shelf's state directory (`<state dir>/audit/`); this story fixes the state directory's name, `/config/state` until then (story 12).

@@ -142,8 +142,11 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 | **2** | ADR: development identity stand-in | E01-REQ-03 | INV-10, INV-11, INV-15 | — |
 | **3** | Landlock tested on the author's Unraid kernel, decided by ADR | E01-REQ-04 | INV-01 | — |
 | **4** | ADR: audit log rotation and retention | E01-REQ-05 | INV-13 | — |
-| **5** | Shelf starts only from a safe config, with both listeners and the CI gates | E01-REQ-06 … E01-REQ-12, E01-REQ-42, E01-REQ-44 … E01-REQ-48 | INV-01, INV-02, INV-03, INV-06, INV-07, INV-11, INV-14, INV-15 | OKR-5 |
-| **6** | A listed account signs in and sees only its permitted folders, in the dev stack | E01-REQ-13 … E01-REQ-22, E01-REQ-40, E01-REQ-49 … E01-REQ-53 | INV-03, INV-06, INV-08, INV-10, INV-13, INV-14 | — |
+| **10** | CI gates and pinned dependencies guard every build | E01-REQ-44 (pins), E01-REQ-45, E01-REQ-47 | INV-01, INV-02, INV-06, INV-15 | — |
+| **5** | Shelf starts only from a safe config, with both listeners, CSRF and the route audit | E01-REQ-06 … E01-REQ-12, E01-REQ-42, E01-REQ-44 (strict decode), E01-REQ-46, E01-REQ-48 | INV-03, INV-06, INV-07, INV-10, INV-11, INV-14 | OKR-5 |
+| **11** | The dev stack signs in through an identity stand-in that production never holds | E01-REQ-40, E01-REQ-49, E01-REQ-50 | INV-02, INV-10, INV-11, INV-15 | — |
+| **12** | Shelf keeps a rotating audit log that survives failures | E01-REQ-21 (file rules), E01-REQ-51 … E01-REQ-53 | INV-01, INV-13, INV-14 | — |
+| **6** | A listed account signs in and sees only its permitted folders, in the dev stack | E01-REQ-13 … E01-REQ-22 (E01-REQ-21's events), E01-REQ-52 (guard at sign-in) | INV-03, INV-06, INV-08, INV-10, INV-13, INV-14 | — |
 | **7** | Shelf runs as one container on the author's Unraid 7 server | E01-REQ-33 … E01-REQ-39, E01-REQ-41, E01-REQ-54 … E01-REQ-57 | INV-02, INV-10, INV-11 | OKR-1, OKR-2 |
 | **8** | Browse and sort a permitted folder, confined by `fsroot` | E01-REQ-23 … E01-REQ-28 | INV-01, INV-03, INV-04, INV-06 | OKR-5 |
 | **9** | Search file names across a folder and its subfolders | E01-REQ-29 … E01-REQ-32, E01-REQ-43 | INV-01, INV-03, INV-04 | OKR-5 |
@@ -198,5 +201,7 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
   - Sort keys are name, size and modified time, each ascending or descending, folders first; default name ascending.
   - Search matches names case-insensitively, stops at 500 results or 10 s of walking, and says when it stopped early (E01-REQ-43).
   - No UX run and no `arch-epic` for E01; signed, reproducible release images stay in E05.
-- 2026-12-23 — stories 5, 6 and 7 refined from the follow-ups of the five E01 ADRs (E01-REQ-44 … E01-REQ-57); each ADR obligation lands in one story. They await the author's approval (`refined: false`).
-- Source conflict: the audit rotation ADR (Files) fixes the audit directory at `/config/audit/`; the Landlock ADR (Rule set) puts the audit log in Shelf's state directory (example `/config/state`), the only read-write part of `/config`, and leaves the names to story 7. Either `/config/audit/` sits outside the Landlock rule set or the audit directory moves under the state directory. Blocks E01-REQ-51 and E01-REQ-55 until a `Decision:` line settles it.
+- Decision: 2026-12-23 — stories 5, 6 and 7 refined from the follow-ups of the five E01 ADRs (E01-REQ-44 … E01-REQ-57); each ADR obligation lands in one story. The author approved them with the changes below.
+- Decision: 2026-12-23 — the author split story 5 into 10 (CI gates and supply chain) then 5 (config, listeners, CSRF, route audit), and story 6 into 11 (stand-in, dev stack, exclusion checks), 12 (audit writer) then 6 (sign-in, sessions, folder rules). Build order: 10, 5, 11, 12, 6, 7, 8, 9. The ADRs' mentions of stories 1.5 and 1.6 now map to these. The audit entry format doc moves from story 6 to story 12; the release build command doc is story 10's.
+- Decision: 2026-12-23 — the author accepted `-s -w` in story 10's release build command (E01-REQ-47) and the key name `app_listen_port` (E01-REQ-46).
+- Decision: 2026-12-23 — the author settled the audit folder conflict: it moves into Shelf's state directory (`<state dir>/audit/`, for example `/config/state/audit/`), so Shelf has one writable area and needs no extra Landlock rule. The audit rotation ADR's Status carries the dated path amendment (E01-REQ-51, E01-REQ-55).
