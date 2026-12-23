@@ -2,7 +2,7 @@
 title: "ADR: The development identity stand-in is a separate proxy in Shelf's network namespace"
 template: decision-record
 version: 1.0.0
-status: draft
+status: final
 created: "2026-12-23"
 updated: "2026-12-23"
 sources:
@@ -16,7 +16,7 @@ sources:
 
 ## Status
 
-Proposed. On 2026-12-23 the author chose the mechanism (option A, a separate proxy), and answered the questions on ports and stripped binaries, recorded below. The author has not yet accepted the record as a whole. It answers the "Development stand-in for Tailscale identity" row of the architecture's deferred decisions and covers E01-REQ-03. Story 1.6 builds what it describes.
+Accepted by the author, 2026-12-23. The author chose the mechanism (option A, a separate proxy) and answered the questions on ports and stripped binaries, recorded below. The [files-port CSP record](../decision-record-csp-files-port/decision-record-csp-files-port.md) is amended the same day so the app origin is built from `host` and `app_port`. It answers the "Development stand-in for Tailscale identity" row of the architecture's deferred decisions and covers E01-REQ-03. Story 1.6 builds what it describes.
 
 ## Context
 
