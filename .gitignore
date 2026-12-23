@@ -9,3 +9,6 @@ coverage.*
 .DS_Store
 .env
 *.local.toml
+
+# agent worktrees
+/.claude/worktrees/

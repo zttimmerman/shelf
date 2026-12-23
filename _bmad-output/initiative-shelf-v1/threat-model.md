@@ -4,7 +4,7 @@ template: security-review
 version: 1.4.2
 status: draft
 created: "2026-12-05"
-updated: "2026-12-22"
+updated: "2026-12-23"
 methods: [STRIDE]
 ---
 
@@ -133,14 +133,14 @@ Status for every row: **unverified** (design-time). "Check" is what turns it int
 | T2 | Symlink escape (pre-planted by A7, or raced) | `os.Root` refuses to resolve outside the root; Landlock as a second layer | INV-01 | Symlink and race tests |
 | T3 | CSRF on mutations | Synchronizer token + `Origin` check; `SameSite=Lax`; GET has no side effects | INV-07 | Route audit test + negative tests |
 | T4 | Partial or corrupt writes, overwrite races | Temp file + fsync + rename in the same directory; explicit overwrite flag | INV-12 | Upload interruption tests |
-| T5 | Tampered release binary | Reproducible builds, cosign signatures, SBOM | INV-15 | Release pipeline verification |
+| T5 | Tampered release binary, or a tampered dependency or vendored file built into it | Reproducible builds, cosign signatures, SBOM; each dependency pinned by an accepted ADR (`go.sum`, `depguard` allowlist), vendored files pinned by checksum | INV-15 | Release pipeline verification; `depguard`, `govulncheck`, vendored-file checksum test |
 
 ### Repudiation
 
 | # | Threat | Planned control | Invariant | Check |
 |---|---|---|---|---|
 | R1 | A user denies deleting or overwriting files | Audit entry for every mutation, auth event and share creation, with `sub`, IP and request ID | INV-13 | Route audit test asserts each mutating route logs |
-| R2 | Audit log tampering by the app user | Append-only open; recommend shipping logs to journald or a remote sink | INV-13 | Docs + config test |
+| R2 | Audit log tampering by the app user | Append-only open; every entry also on stdout (Docker log, outside the app user's reach); off-box copy through appdata backups, optional remote syslog ([audit rotation ADR](decision-record-audit-rotation/decision-record-audit-rotation.md)) | INV-13 | Story 6 audit tests + story 7 install notes |
 
 ### Information disclosure
 

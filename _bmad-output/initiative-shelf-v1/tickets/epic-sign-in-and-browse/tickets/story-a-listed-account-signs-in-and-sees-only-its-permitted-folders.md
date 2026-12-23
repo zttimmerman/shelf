@@ -100,3 +100,5 @@ Verify: in the dev stack, sign in as a listed login and see exactly its permitte
 
 - High risk: one check beyond the criteria — a security review of the identity and session code against the Sign-in flow in the threat model before merge.
 - No UX design: the home page is a plain, server-rendered list that works on a phone (epic Decision, 2026-12-22).
+- From 1.2 (2026-12-23): carry the work in decision-record-dev-identity-stand-in.md, section Follow-up for other tickets (dev-only Shelf build + .dockerignore; a forged header from another container is refused before Shelf, so no audit line: adjust Verify).
+- From 1.4 (2026-12-23): build audit per decision-record-audit-rotation (fail open with stdout copy, per-entry setup retry, one shared stdout handler); tests must cover the startup flock across two processes and large concurrent stdout lines.
