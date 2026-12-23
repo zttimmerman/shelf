@@ -1,0 +1,133 @@
+---
+title: 'ADR for the development identity stand-in'
+type: chore
+ticket: '2'
+created: '2026-12-23'
+status: built
+baseline_revision: '60789812f4c8e6cd8b1f3fb6a1e6bbfc7af389d3'
+route: full
+route_source: auto
+risk: high
+review: quick
+review_source: pinned
+lenses_ran: [quick]
+review_loop_iteration: 0
+followup_review_recommended: true
+context:
+  - docs/security-invariants.md
+  - _bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md
+  - _bmad-output/initiative-shelf-v1/threat-model.md
+  - _bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md
+warnings: [oversized]
+deferred: []
+---
+
+<intent-contract>
+
+## Intent
+
+**Traces:** E01-REQ-03, INV-10, INV-11, INV-15
+
+**Problem:** Story 6 (1.6) builds the docker-compose dev stack, which must supply Tailscale-style identity headers without Tailscale. No decision says how, or how a production build is proved to hold no such path. A stand-in that ships would be a built-in way to claim any identity (threats S1, S5).
+
+**Approach:** Write one decision record in the format of the accepted ADRs. It names the mechanism, the INV-10 trust path, how production excludes the stand-in, the fail-closed rule, and the negative tests 1.6 builds. Back the header facts with Tailscale's source at the pinned version, and back the exclusion method with a scratchpad probe.
+
+## Boundaries & Constraints
+
+**Always:** INV-10: Shelf honours identity and `X-Forwarded-*` headers only from a peer in `trusted_proxies`; story 5 (1.5) refuses a non-loopback entry, and the ADR must not loosen that. INV-11: a production build refuses any config that enables the stand-in. INV-15: if the stand-in needs a dependency, the ADR carries its case. INV-02: no `os/exec` anywhere in Shelf's module, tests included. The production sign-in path in AD-2 does not change. The ADR lives under `_bmad-output/initiative-shelf-v1/`. Status stays Proposed (frontmatter `status: draft`); never write "accepted".
+
+**Never:** no Go code, compose file, Dockerfile or CI script in the repo; 1.5 and 1.6 build those. No change to `docs/security-invariants.md`, the spine, the threat model or any ticket file. No Landlock (1.3) or audit rotation (1.4) decisions. No "dev mode" or plain-HTTP mode inside Shelf. Probes live in the scratchpad and are never committed.
+
+## I/O & Edge-Case Matrix
+
+| ID | Scenario | Input / State | Expected Output / Behavior | Error Handling |
+|----|----------|--------------|---------------------------|----------------|
+| E01-REQ-03 | Mechanism | ADR | Names one mechanism (separate proxy or Shelf code), compares the alternatives, and gives a recommendation | Where the evidence does not settle it, the ADR says so and lists it as a question for the author |
+| INV-10 | Trust path | Dev stack request | Shelf sees the stand-in's connection from a loopback address that is in `trusted_proxies`; the same Shelf code and config rules as production | A design that needs a non-loopback `trusted_proxies` entry is rejected |
+| INV-10 | Forged headers to the stand-in | Client sends `Tailscale-User-Login` and `Tailscale_User_Login` | The stand-in removes every variant, as Serve does, then sets its own | Shown by probe output in the ADR |
+| INV-11 | Config enables the stand-in | Production binary, config with a stand-in key | Refuses to start, names the key | Named test, built in 1.6 |
+| E01-REQ-03 | Production binary and image | Release build | No stand-in package, symbol, marker, route, flag or file | Named tests, run on the release build, built in 1.6 |
+| INV-15 | Dependencies | Stand-in program | Standard library only; no INV-15 case needed, stated with evidence | A needed dependency gets its INV-15 case in the ADR |
+
+</intent-contract>
+
+## Code Map
+
+- `_bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md` -- format to copy: frontmatter (`template: decision-record`, `version`, `status`, `created`, `updated`, `sources`), then Status, Context, Decision drivers, Options considered, Decision, Evidence, Consequences, Confirmation, Links. Status line reads "Proposed. …" until accepted.
+- `_bmad-output/initiative-shelf-v1/decision-record-htmx-pin/decision-record-htmx-pin.md` -- second example of the format.
+- Spine (no change): AD-2 (tailscaled in the same container, Serve to localhost listeners, files listener ignores identity headers), `identity` module, Deployment line and deferred-decisions row for the stand-in, `deploy/` holds the compose file.
+- Story 5 ticket `story-shelf-starts-only-from-a-safe-config.md` lines 34-36: no auth mode, empty `trusted_proxies`, non-loopback entry all refuse start; unknown keys refuse start (TOML ADR).
+- Story 6 ticket `story-a-listed-account-signs-in-and-sees-only-its-permitted-folders.md`: E01-REQ-40 rows (dev stack, production build test, stand-in config refused); verify step switches to an unlisted login and to a header sent from another container.
+- Story 7 ticket: E01-REQ-36 compose CI test (forged header from another container gets connection refused).
+- Tailscale v1.106.6 `ipn/ipnlocal/serve.go` (fetched to scratchpad `ts/serve.go`): `addTailscaleIdentityHeaders` lines 1169-1200 deletes `Tailscale-User-Login`, `-User-Name`, `-User-Profile-Pic`, `-Funnel-Request`, `-Headers-Info` with underscore variants (`delHeaderVariants`), sets no identity for tagged nodes or local traffic, Q-encodes non-ASCII values; `addProxyForwardedHeaders` lines 1159-1167 sets `X-Forwarded-Host`, `-Proto`, `-For`; `expandProxyArg` line 1511 targets `http://127.0.0.1:<port>`.
+
+## Tasks & Acceptance
+
+**Execution:**
+- [x] scratchpad `standin/` -- write a standard-library stand-in proxy prototype and a header-echo backend; run it with forged headers (including underscore variants) and capture verbatim output -- the ADR's mechanism evidence.
+- [x] scratchpad `exclusion/` -- a toy root module with `cmd/shelf` and a nested stand-in module; run the exclusion checks the ADR names (`go list -deps`, `go version -m`, `go tool nm`, marker grep) on a binary built with release-style flags, and show one check failing when the stand-in is wrongly linked -- the exclusion evidence.
+- [x] `_bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md` -- write the ADR, status Proposed.
+
+**Acceptance Criteria:**
+- E01-REQ-03: The ADR shall name the mechanism as a separate proxy or as Shelf code.
+- E01-REQ-03: The ADR shall state that Shelf accepts stand-in headers only from a configured trusted proxy address (INV-10).
+- E01-REQ-03: The ADR shall state how production builds and the production image exclude the stand-in.
+- E01-REQ-03: The ADR shall state that a production build refuses any config that enables the stand-in (INV-11).
+- E01-REQ-03: The ADR shall name each negative test, what it runs on, and that it runs on the release build, not only a test build.
+- E01-REQ-03: IF the stand-in needs a dependency, THEN the ADR shall carry its INV-15 case; otherwise it shall state that none is needed.
+- WHEN the author accepts the ADR, the ADR shall show status accepted with the date.
+
+## Implementation Notes
+
+- Serve also deletes `Tailscale-App-Capabilities` with its variants (`addAppCapabilitiesHeader`, serve.go line 1238), so the stand-in deletes six headers, not five. The ADR cites the line.
+- `serve.go` re-fetched from the v1.106.6 tag matched the scratchpad copy (SHA-256 `75d3d818…870a`); tag commit `bd219a18…2d22d`.
+- Extra probe `bindprobe/`: Shelf on `127.0.0.1:8443` and the stand-in on `0.0.0.0:8443` collide; the container's own address does not. So the stand-in binds that address, and browser-facing ports match production.
+- Exclusion probe findings in the ADR: `go tool nm` is blind on a stripped (`-s -w`) binary and misses inlined code, so X-3 treats an empty table as a failure and the script runs every check; the build tag option (B) is caught only by `-tags` in the build info and the marker.
+- No container runtime here: compose wiring and image checks X-8 and X-9 are unprobed; the ADR says so.
+- Open questions left for the author: mechanism choice; rootless Docker and host port 443 versus the config's origin; stripped release binaries and X-3.
+
+## Plan Change Log
+
+## Review Triage Log
+
+### 2026-12-23 — Review pass
+- verdicts: 8 findings — high 0, medium 5, low 3, false 0, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` Trust path claims other containers are refused on Shelf's ports "as in production"; on 8443 they reach the stand-in — Bullet, diagram and Consequences now say only the app port refuses; 443 and 8443 answer through the stand-in by design.
+  - `[medium]` `[patch]` "Cannot link without a go.mod change" ignores `go.work` — Release build and X-1 run with `GOWORK=off`; new X-0 fails on any `go.work`; X-10 gains a workspace wrong build; probe E shows the workspace build caught.
+  - `[medium]` `[patch]` X-3 (`go tool nm`) never shown catching a linked stand-in — Probe F (`//go:noinline`) shows X-3 failing; X-3 labelled supplementary, X-1/X-2/X-4 carry the requirement; open question 3 adjusted.
+  - `[low]` `[patch]` Summary after the wrong builds contradicts the output for C and D — Reworded to match the output.
+  - `[medium]` `[patch]` No route check named on the release build — Stated as a known limit, with why the test-build route audit covers the release build.
+  - `[medium]` `[patch]` Unclear whether the 1.6 script skips X-8/X-9 before an image exists (fail-open) — Story 1.7 adds them with its Dockerfile; "No silent skips" rule added.
+  - `[low]` `[patch]` Compose host ports' service unspecified; `network_mode: service:` services cannot declare `ports:` — Bindings sit on `shelf`; stand-in recreated with it.
+  - `[low]` `[patch]` Prototype error line looked truncated — The source message was short, not cut; reworded in the probe, re-run, output replaced.
+
+## Design Notes
+
+Recommended mechanism (the ADR states it as the recommendation and lists the author's choice as an open question):
+
+- **Separate proxy, sharing Shelf's network namespace.** A small standard-library Go program (`httputil.ReverseProxy` with `Rewrite`) in its own nested Go module under `deploy/dev/`, run by compose with `network_mode: "service:shelf"`. It connects to Shelf on `127.0.0.1`, exactly as tailscaled does in production, so the dev config uses `trusted_proxies = ["127.0.0.1"]` and Shelf's code and validation are identical in both. It mirrors Serve: delete the five headers and their underscore variants, set `X-Forwarded-*`, set the login from its own startup setting (never from the client), Q-encode non-ASCII. It serves HTTPS with a self-signed certificate made at start, so Shelf's `https` origins, `Secure` and `__Host-` cookies work unchanged and Shelf gains no HTTP mode. It fronts both the app and files ports. Host ports are published on `127.0.0.1` only.
+- **Why not Shelf code behind a build tag:** it puts an identity-injection path into the `identity` package and makes exclusion depend on one `-tags` flag; it changes AD-2's sign-in path. **Why not a separate container on the compose network:** its address is not loopback, so 1.5 refuses it, and loosening that would weaken S1. **Why not Caddy or nginx:** a third-party image for a dozen lines of logic, and less exact mirroring of `delHeaderVariants`. **Why not real tailscaled:** needs a tailnet; the story says without Tailscale.
+- **Fail closed:** Shelf has no stand-in key at all, so any such key is an unknown key and refuses start (TOML ADR). 1.6 adds a test with named examples (`dev_identity`, `[standin]`) so this cannot regress silently.
+- **INV-02 trap:** building and running the release binary needs `os/exec`, which Shelf's module forbids even in tests. So the release-build checks are a CI script, not Go tests.
+
+## Verification
+
+**Commands:**
+- `go run .` in scratchpad `standin/` -- expected: forged identity headers and underscore variants are gone; the stand-in's login is set
+- scratchpad `exclusion/` check script -- expected: passes on the clean build, fails naming the stand-in when it is linked
+- `git status --short` -- expected: only the ADR and this plan
+
+**Manual checks (if no CLI):**
+- The author reads the ADR and accepts it, or asks for changes.
+
+## Auto Run Result
+
+Status: built
+
+- **Summary:** one decision record, Proposed (frontmatter `status: draft`), for the development identity stand-in. It recommends a standard-library proxy in its own nested module at `deploy/dev/standin/`, sharing Shelf's network namespace, so Shelf sees it from `127.0.0.1` with `trusted_proxies = ["127.0.0.1"]` as in production. Shelf has no stand-in code or key, so any stand-in key is an unknown key and refuses start. It names the release-build checks X-0 to X-10 (CI script, because INV-02 bans `os/exec` in Go tests), built by stories 1.6 and 1.7. No dependency.
+- **Files changed:** `_bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md` (new ADR); this plan.
+- **Review:** quick lens, 8 findings, all patched (medium 5, low 3); none deferred or rejected.
+- **Follow-up review recommended: true.** Five medium entries were patched (patched counts: high 0, medium 5, low 3). The unverified risk: the patched exclusion design (X-0, `GOWORK=off`, X-3 status, the route limit) and the compose wiring have been reviewed only once, after the changes.
+- **Verification:** Tailscale v1.106.6 `serve.go` read at the cited lines; the scratchpad probes (stand-in prototype, shared-port bind inside a container, exclusion checks on clean, stripped and six wrong builds) ran and their output is in the ADR verbatim; `git status --short` showed only the ADR and this plan.
+- **Residual risks:** no Docker runtime was available, so the compose wiring, image checks X-8/X-9 and the browser flow with the self-signed certificate and `__Host-` cookies are unrun. The author must accept the ADR (the acceptance criterion "WHEN the author accepts…" is open). Open questions for the author: mechanism choice; rootless Docker and host port 443 versus the config's origin; whether release binaries keep their symbol table.
