@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=gosec
+// INV-15: a gosec finding (G401, MD5) blocks.
+package web
+
+import "crypto/md5"
+
+func sum(b []byte) [16]byte {
+	return md5.Sum(b)
+}

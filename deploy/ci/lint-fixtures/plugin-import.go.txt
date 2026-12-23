@@ -1,0 +1,10 @@
+// lint-gate: target=internal/web/fixture.go expect=depguard
+// INV-02: importing plugin.
+package web
+
+import "plugin"
+
+func load() error {
+	_, err := plugin.Open("x.so")
+	return err
+}

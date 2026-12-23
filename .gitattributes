@@ -1,2 +1,4 @@
 # Vendored BMAD skills: keep byte-exact as installed
 .claude/skills/** -text
+# Pinned by SHA-256 in the htmx pin ADR: keep byte-exact on checkout
+web/static/htmx.min.js -text

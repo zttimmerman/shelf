@@ -1,0 +1,125 @@
+# Shelf's lint gates. Every rule here enforces a security invariant in
+# docs/security-invariants.md; deploy/ci/check-lint-gates.sh proves each one
+# fails on a fixture. Do not weaken, exclude or suppress a rule without an ADR.
+version: "2"
+
+run:
+  tests: true
+  # No build tags: lint sees exactly the files the release build compiles.
+  modules-download-mode: readonly
+
+issues:
+  # Never hide issues by count.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  # Report every linter's issue on a line, so one gate cannot mask another.
+  uniq-by-line: false
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - forbidigo
+    - gosec
+    - nolintlint
+
+  settings:
+    depguard:
+      rules:
+        # INV-15: direct imports only from the standard library, Shelf itself
+        # and modules accepted by an ADR.
+        main:
+          list-mode: strict
+          files:
+            - $all
+          allow:
+            - $gostd
+            - github.com/zttimmerman/shelf
+            # TOML parser ADR (decision-record-toml-parser).
+            - github.com/pelletier/go-toml/v2
+        # INV-02: no process execution. A separate lax rule, so the ban does
+        # not depend on allow/deny precedence inside the strict rule.
+        no-exec:
+          list-mode: lax
+          files:
+            - $all
+          deny:
+            - pkg: os/exec
+              desc: "INV-02: no process execution"
+            - pkg: plugin
+              desc: "INV-02: no plugin loading"
+        # E01-REQ-44: only internal/config imports the TOML parser.
+        toml-config-only:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/config/**"
+          deny:
+            - pkg: github.com/pelletier/go-toml/v2
+              desc: "E01-REQ-44: only internal/config may import go-toml"
+
+    forbidigo:
+      # Match on resolved packages, so an import alias cannot dodge a ban.
+      analyze-types: true
+      exclude-godoc-examples: false
+      forbid:
+        # INV-01 fs: excluded only in internal/fsroot, internal/config and
+        # internal/state (see linters.exclusions.rules).
+        - pattern: '^os\.(Open|OpenFile|Create|ReadFile|WriteFile|Remove|RemoveAll|Rename|Mkdir|MkdirAll|MkdirTemp|CreateTemp|Stat|Lstat|ReadDir|Chmod|Chown|Lchown|Chtimes|Symlink|Link|Readlink|Truncate|DirFS|OpenRoot|OpenInRoot)$'
+          pkg: '^os$'
+          msg: "INV-01 fs: use internal/fsroot"
+        - pattern: '^filepath\.Walk(Dir)?$'
+          pkg: '^path/filepath$'
+          msg: "INV-01 fs: use internal/fsroot"
+        - pattern: '^ioutil\..*$'
+          pkg: '^io/ioutil$'
+          msg: "INV-01 fs: use internal/fsroot"
+        # INV-01 http: never excluded, not even in internal/fsroot.
+        - pattern: '^http\.(Dir|FileServer|FileServerFS|ServeFile|ServeFileFS|FS)$'
+          pkg: '^net/http$'
+          msg: "INV-01 http: serve files through Shelf's own handlers"
+        # INV-02: no process execution.
+        - pattern: '^os\.StartProcess$'
+          pkg: '^os$'
+          msg: "INV-02 exec: no process execution"
+        - pattern: '^syscall\.(Exec|ForkExec|StartProcess)$'
+          pkg: '^syscall$'
+          msg: "INV-02 exec: no process execution"
+        # INV-06: HTML comes from html/template only, with no trusted-content
+        # conversions.
+        - pattern: '^template\..*$'
+          pkg: '^text/template$'
+          msg: "INV-06 template: use html/template"
+        - pattern: '^template\.(HTML|JS|JSStr|CSS|HTMLAttr|URL|Srcset)$'
+          pkg: '^html/template$'
+          msg: "INV-06 template: no trusted-content conversions"
+        # E01-REQ-44: toml.Unmarshal ignores unknown keys.
+        - pattern: '^toml\.Unmarshal$'
+          pkg: '^github\.com/pelletier/go-toml/v2$'
+          msg: "E01-REQ-44 toml: decode with NewDecoder and DisallowUnknownFields"
+
+    gosec:
+      config:
+        global:
+          # A #nosec must name its rule and give a reason ("#nosec G304 --
+          # why"); otherwise it suppresses nothing.
+          nosec-require-rules: true
+          nosec-require-justification: true
+
+    nolintlint:
+      # Every //nolint names its linter and says why.
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+
+  exclusions:
+    # Lint generated-looking files too, so a "Code generated" header cannot
+    # hide a banned call.
+    generated: disable
+    presets: []
+    rules:
+      # INV-01 exceptions: only the "INV-01 fs:" bans, only these packages.
+      - path: '^internal/(fsroot|config|state)/'
+        linters:
+          - forbidigo
+        text: "INV-01 fs:"

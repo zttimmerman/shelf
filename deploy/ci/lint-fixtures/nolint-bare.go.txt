@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=nolintlint
+// Every //nolint must name a linter and give a reason.
+package web
+
+import "crypto/md5"
+
+func sum(b []byte) [16]byte {
+	return md5.Sum(b) //nolint
+}

@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=gosec
+// A #nosec without a "-- reason" suppresses nothing.
+package web
+
+import "crypto/md5"
+
+func sum(b []byte) [16]byte {
+	return md5.Sum(b) // #nosec G401
+}

@@ -1,0 +1,13 @@
+// lint-gate: target=internal/web/fixture.go expect=forbidigo
+// INV-01: os.Open outside internal/fsroot, internal/config and internal/state.
+package web
+
+import "os"
+
+func open() error {
+	f, err := os.Open("x")
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}

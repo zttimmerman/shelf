@@ -1,0 +1,14 @@
+// lint-gate: target=web/fixture_test.go expect=depguard
+// INV-02: test files are linted too (run.tests).
+package web
+
+import (
+	"os/exec"
+	"testing"
+)
+
+func TestRun(t *testing.T) {
+	if err := exec.Command("true").Run(); err != nil {
+		t.Fatal(err)
+	}
+}

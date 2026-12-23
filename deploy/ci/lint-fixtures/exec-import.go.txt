@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=depguard
+// INV-02: importing os/exec.
+package web
+
+import "os/exec"
+
+func run() error {
+	return exec.Command("true").Run()
+}
