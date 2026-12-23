@@ -11,8 +11,8 @@ risk: medium
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 0
-followup_review_recommended: true
+review_loop_iteration: 1
+followup_review_recommended: false
 context:
   - docs/security-invariants.md
   - _bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md
@@ -77,9 +77,21 @@ deferred: []
 - The probe (`main.go`, `go.mod`, `Dockerfile`) was written in the main session during planning, because the decision depended on its result. The implementing subagent then split the kallsyms classification out, added `main_test.go`, and wrote the ADR.
 - Surprise: `/proc/kallsyms` on the build host lists only 12 weak (`W`) Landlock syscall stubs. So the kernel is built without Landlock, and Docker's seccomp is not the cause. The probe reports this on its `kernel_symbols` line.
 - The Dockerfile has not been built here, because Docker was not tried in this environment. The "available" path (exit 0 or 2) has not run, because this kernel has no Landlock.
+- 2026-12-23: the author's answers were applied to the ADR (see the Plan Change Log). Notes for later tickets were not written with `tickets.py note`, because the orchestrator forbade edits to ticket files. Story 1.7 (file ownership for the `/config` split) and story 1.8 (the narrower rules) need them, so the orchestrator should relay them.
 - The probe has its own `go.mod` in the ADR folder. There is no `go.mod` at the repo root.
 
 ## Plan Change Log
+
+### 2026-12-23 — Author's answers
+- **Trigger:** the author answered the ADR's open questions. This was not a review finding.
+- **Amended in the ADR:**
+  - The probe output is now labelled as from the author's Unraid 7 server, inside a container. The author confirmed the host. This supersedes the Always rule's "build host" labelling, which held only until the author confirmed it.
+  - Recorded as the author's decisions: best-effort with one WARN, fail closed on a half-working Landlock, no config setting, raw syscalls.
+  - `/config` is split. `shelf.toml` gets READ_FILE only, Shelf's state directory is read-write, and Tailscale's state in its own subfolder has no rule.
+  - New consequences: story 1.7 enforces the split by file ownership, and any in-app settings go in a separate file under the state directory.
+  - The available path stays untested; story 1.8 covers it.
+- **Known-bad state avoided:** Shelf could have rewritten its own access rules or reached Tailscale's node key.
+- **KEEP:** the probe, the startup table and the self-test target rule.
 
 ## Review Triage Log
 
@@ -96,6 +108,21 @@ deferred: []
   - `[low]` `[patch]` `lsm()` guessed the cause and dropped the errno — it now prints the real error or `empty`. The ADR output was rerun and replaced.
   - `[low]` `[reject]` The plan's checkboxes and Implementation Notes were empty — this is about the plan file only and names no defect in the code. Finalize fills them in.
   - `[low]` `[patch]` (main session) The ADR said "Shelf's static build already sets CGO_ENABLED=0" about a build that does not exist yet — reworded to "must set".
+
+### 2026-12-23 — Follow-up review pass (after the author's answers, diff against main)
+- verdicts: 11 findings — high 0, medium 5, low 6, false 0, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` The output was labelled as the author's server, but it ran in the development container, not the probe image, and the dev-machine row was dropped — the ADR now says where it ran and that the image is unbuilt. The author has no Landlock kernel, so the dev-machine row stays untested (the author's answer).
+  - `[low]` `[patch]` The plan's Always rule and acceptance criterion 4 contradict the ADR, and the plan carries stale text — the intent-contract is read-only, so the Plan Change Log records the supersession, and the Auto Run Result was rewritten.
+  - `[medium]` `[patch]` The `/config` split changes the spine's mount layout without saying so — the ADR now says the spine's mounts table and `state` row need an amendment, and that Shelf writes nothing directly in `/config`.
+  - `[medium]` `[patch]` "`tailscaled` and Shelf run as different users" is infeasible with `--user 99:100` and AD-2 — reworded: `shelf.toml` is owned by another user, and Tailscale-state separation by uid is open for story 1.7 and the author.
+  - `[medium]` `[patch]` Nothing enforces "Shelf does not own `shelf.toml`" — recommended a startup WARN; WARN versus refuse is now an open question.
+  - `[low]` `[patch]` Not owning `shelf.toml` conflicts with INV-14 once secrets arrive — a Later consequence says secrets go in a separate file Shelf may read.
+  - `[low]` `[patch]` Lazily read resolver files and CA files are not listed — added; OIDC needs a change to the record.
+  - `[low]` `[patch]` The file-rule rights constraint was not stated (EINVAL) — added to the rule-set intro.
+  - `[medium]` `[patch]` The probe exited 1 ("unavailable") for errnos the ADR treats as refuse to start — the probe now exits 3 with `result: error`, through a new `unavailable()` function and `TestUnavailable`. Output on this host is unchanged.
+  - `[low]` `[reject]` The reason test covers only one "other" errno — `reason()` returns one fixed text for every other errno, and `errnoName` already has exact-string tests. Adding more cases would not catch a real defect.
+  - `[low]` `[reject]` The Dockerfile base image is unpinned — it is a diagnostic probe, not a release input. The ADR now says it is tag-based. Pinning a digest needs a registry lookup and buys little.
 
 ## Design Notes
 
@@ -119,22 +146,26 @@ ADR content:
 
 Status: built
 
-- **Summary:** a stdlib-only Landlock probe (no exec, no deps), plus a Proposed ADR. The ADR picks best-effort with one startup WARN, refuses to start when Landlock is half-working (recommended), sets the rule set (named folders, `/config`, nothing else) and gives startup behaviour for each probe result.
+- **Summary:** a stdlib-only Landlock probe (no exec, no deps), plus a Proposed ADR. The author has made the ADR's choices but has not yet accepted it.
+  - Best-effort, with one startup WARN.
+  - Shelf refuses to start when Landlock is half-working or does not hold, and on an unexpected errno.
+  - No config setting, and raw syscalls.
+  - A narrower `/config`: `shelf.toml` read-only, Shelf's state directory read-write, Tailscale's state unreachable.
 - **Files:**
   - `decision-record-landlock/decision-record-landlock.md`: the ADR.
-  - `probe/main.go`: the probe.
-  - `probe/main_test.go`: errno and symbol tests.
+  - `probe/main.go`: the probe; exit 0, 1, 2 or 3.
+  - `probe/main_test.go`: errno, unavailable and symbol tests.
   - `probe/go.mod`: standalone module.
   - `probe/Dockerfile`: the probe image.
-- **Review:** 9 patches applied (3 medium, 6 low including one main-session finding). Nothing deferred. 1 rejected, the plan-file-only finding.
-- **Follow-up review recommended: true.** Two or more medium findings were patched. The risk not yet checked: the reworded rule set, startup table and `/config` trade-off have not been reviewed again since the patch.
+- **Review:** first pass, 9 patched and 1 rejected. Follow-up pass, 9 patched and 2 rejected (see the triage log). Nothing deferred.
+- **Follow-up review recommended: false.** On a follow-up pass, only a patched `high` calls for another; none was high.
 - **Verification:**
-  - `gofmt -l`: clean. `go vet`: clean. `CGO_ENABLED=0 go test`: ok.
-  - The probe on the build host printed `result: unavailable` with ENOSYS and exited 1. That output matches the ADR.
+  - `gofmt`: clean. `go vet`: clean. `CGO_ENABLED=0 go test`: ok.
+  - The probe on the author's Unraid 7 server, in the dev container, printed `result: unavailable` and exited 1. That matches the ADR.
   - The exec grep found nothing. There is no root `go.mod`.
 - **Residual risks:**
-  - No output yet from the author's Unraid 7 server.
-  - The Dockerfile was not built.
-  - The available or enforce path has not run on a kernel with Landlock.
+  - The probe image has never been built or run.
+  - The available path (exit 0 or 2) and the error path (exit 3) are untested.
+  - Two questions are still open for the author: a Shelf-owned `shelf.toml` (WARN or refuse), and separating Tailscale's state by uid.
+  - The spine's `/config` layout needs an amendment.
   - The author has not accepted the ADR.
-

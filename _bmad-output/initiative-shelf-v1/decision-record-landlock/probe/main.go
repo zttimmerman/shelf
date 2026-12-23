@@ -8,7 +8,8 @@
 // applies the restriction to every thread, refuses to run in a cgo binary.
 //
 // Exit status: 0 when Landlock is available and enforced, 1 when it is
-// unavailable, 2 when it is available but the enforcement check failed.
+// unavailable (ENOSYS, EOPNOTSUPP or EPERM), 2 when it is available but the
+// enforcement check failed, 3 when the ABI query fails with any other errno.
 package main
 
 import (
@@ -43,6 +44,12 @@ func main() {
 
 	abi, errno := abiVersion()
 	if errno != 0 {
+		if !unavailable(errno) {
+			fmt.Println("abi: error")
+			fmt.Printf("reason: %s (%s)\n", reason(errno), errnoName(errno))
+			fmt.Println("result: error, Landlock state unknown")
+			os.Exit(3)
+		}
 		fmt.Println("abi: unavailable")
 		fmt.Printf("reason: %s (%s)\n", reason(errno), errnoName(errno))
 		fmt.Println("result: unavailable")
@@ -107,6 +114,12 @@ func enforce() (string, bool) {
 	default:
 		return "read of " + exe + " failed with " + err.Error() + ", expected EACCES", false
 	}
+}
+
+// unavailable reports whether an ABI-query errno means the kernel cannot give
+// Landlock, the best-effort case. Any other errno is an error.
+func unavailable(errno syscall.Errno) bool {
+	return errno == syscall.ENOSYS || errno == syscall.EOPNOTSUPP || errno == syscall.EPERM
 }
 
 func reason(errno syscall.Errno) string {

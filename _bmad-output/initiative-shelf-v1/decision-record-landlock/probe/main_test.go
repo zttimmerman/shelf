@@ -136,3 +136,16 @@ func TestClassifySymbols(t *testing.T) {
 		})
 	}
 }
+
+func TestUnavailable(t *testing.T) {
+	for _, e := range []syscall.Errno{syscall.ENOSYS, syscall.EOPNOTSUPP, syscall.EPERM} {
+		if !unavailable(e) {
+			t.Errorf("unavailable(%v) = false, want true", e)
+		}
+	}
+	for _, e := range []syscall.Errno{syscall.EINVAL, syscall.EFAULT, syscall.Errno(4000)} {
+		if unavailable(e) {
+			t.Errorf("unavailable(%v) = true, want false", e)
+		}
+	}
+}
