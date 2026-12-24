@@ -88,3 +88,4 @@ Verify: run `docker compose up`, see the stand-in print its marker and reach She
 - High risk: one check beyond the criteria — a security review checks that the exclusion script runs on the release build, not only a test build (stand-in ADR, Confirmation).
 - Decision: 2026-12-23 — split from the old story 6 at the author's request; built before stories 12 and 6.
 - Until story 6, the stand-in's identity headers reach a Shelf with no sign-in; the manual sign-in checks are story 6's Verify.
+- From story 10: go version -m never shows -ldflags when -trimpath is set (go.dev/issue/52372), so X-2 cannot check -s -w there; reuse deploy/ci/check-release-build.sh (no symbol table, no DWARF) and amend the stand-in ADR's X-2 to match.

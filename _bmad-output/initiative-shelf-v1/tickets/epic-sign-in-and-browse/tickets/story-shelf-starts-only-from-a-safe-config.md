@@ -124,3 +124,4 @@ Verify: run Shelf with each bad config from the test set, including a misspelt k
 - Decision: 2026-12-23 — the author named the app listener's port key `app_listen_port`, the stand-in ADR's example name (E01-REQ-46).
 - Refined 2026-12-23: carries the follow-ups for this story from the TOML parser, stand-in and Landlock ADRs (E01-REQ-44's strict decode, E01-REQ-46, E01-REQ-48). The pins, htmx and release build are story 10's; the Landlock rule set and self-test stay in story 8.
 - Decision: 2026-12-23 — the author split the old story 5: CI gates and supply chain went to story 10, built first; this story keeps config, listeners, CSRF and the route audit.
+- From story 10: the web page check (web/web_test.go) renders each page with nil data; when adding pages, render each with representative data too, so markup inside {{if}}/{{range}} is checked. A package that needs syscall (the config owner check uses syscall.Stat_t) is already excluded only for internal/config.
