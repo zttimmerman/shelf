@@ -3,7 +3,7 @@ title: 'CI gates and pinned dependencies guard every build'
 type: feature
 ticket: '10'
 created: '2026-12-23'
-status: in-review
+status: built
 baseline_revision: 'f19efeb9dcd9155e5cba8139804976074833e456'
 route: full
 route_source: auto
