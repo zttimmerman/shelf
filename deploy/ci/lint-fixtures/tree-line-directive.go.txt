@@ -1,0 +1,10 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=//line directives are not allowed
+package web
+
+import "os"
+
+// A //line directive moves the issue into internal/fsroot, where the INV-01
+// exclusion would hide it.
+//
+//line ../internal/fsroot/x.go:1
+func Read() ([]byte, error) { return os.ReadFile("x") }

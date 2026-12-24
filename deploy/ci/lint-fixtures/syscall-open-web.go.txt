@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 syscall
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 syscall: use internal/fsroot
 // INV-01: raw syscall.Open outside internal/fsroot, internal/config and internal/state.
 package web
 

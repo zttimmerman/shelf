@@ -1,0 +1,10 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 template: parse templates from embed with ParseFS
+// INV-01: the (*Template).ParseGlob method reads files by name too.
+package web
+
+import "html/template"
+
+// Load is exported so the unused linter does not fire.
+func Load(t *template.Template) (*template.Template, error) {
+	return t.ParseGlob("x/*.html")
+}

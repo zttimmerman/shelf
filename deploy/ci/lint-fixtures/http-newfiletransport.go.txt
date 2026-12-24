@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 http
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 http: serve files through Shelf's own handlers
 // INV-01 http: http.NewFileTransport serves files from a directory.
 package web
 

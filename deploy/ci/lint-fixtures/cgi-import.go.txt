@@ -1,0 +1,8 @@
+// lint-gate: target=web/fixture.go expect=depguard match=INV-02: net/http/cgi starts processes
+// INV-02: net/http/cgi runs a program per request.
+package web
+
+import "net/http/cgi"
+
+// Handler is exported so the unused linter does not fire.
+var Handler = &cgi.Handler{Path: "/bin/sh"}

@@ -1,0 +1,6 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=imports os/exec, banned in every file
+//go:build ignore
+
+package web
+
+import "os/exec"

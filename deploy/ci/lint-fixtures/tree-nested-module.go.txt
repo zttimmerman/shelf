@@ -1,0 +1,2 @@
+// lint-gate: target=web/x/go.mod expect=tree-check match=a nested module that is not in
+module example.com/x

@@ -1,0 +1,11 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 fs: file-opening helpers go through internal/fsroot
+// INV-01: tls.LoadX509KeyPair reads files by name.
+package web
+
+import "crypto/tls"
+
+// Load is exported so the unused linter does not fire.
+func Load() error {
+	_, err := tls.LoadX509KeyPair("cert", "key")
+	return err
+}

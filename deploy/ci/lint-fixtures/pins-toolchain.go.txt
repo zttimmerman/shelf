@@ -1,0 +1,8 @@
+// lint-gate: target=go.mod expect=pins-check match=toolchain directive is not allowed
+module github.com/zttimmerman/shelf
+
+go 1.27.5
+
+require github.com/pelletier/go-toml/v2 v2.4.3
+
+toolchain go1.27.5

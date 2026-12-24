@@ -1,0 +1,4 @@
+// lint-gate: target=cmd/shelf/fixture.go expect=tree-check match=//go:debug is not allowed
+//go:debug panicnil=1
+
+package main

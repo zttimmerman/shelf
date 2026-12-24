@@ -1,4 +1,4 @@
-// lint-gate: target=web/fixture_test.go expect=depguard match=INV-02: no process execution
+// lint-gate: target=web/fixture_test.go expect=depguard match=INV-02: no os/exec
 // INV-02: test files are linted too (run.tests).
 package web
 

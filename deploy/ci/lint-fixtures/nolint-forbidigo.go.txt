@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=nolint-check
+// lint-gate: target=internal/web/fixture.go expect=tree-check match=names all, forbidigo or depguard
 // No //nolint may silence forbidigo or depguard, even with a reason.
 package web
 

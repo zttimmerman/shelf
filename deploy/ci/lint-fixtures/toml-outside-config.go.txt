@@ -1,4 +1,4 @@
-// lint-gate: target=web/fixture.go expect=depguard match=E01-REQ-44: only internal/config
+// lint-gate: target=web/fixture.go expect=depguard match=E01-REQ-44: only internal/config may import go-toml
 // E01-REQ-44: go-toml imported outside internal/config.
 package web
 

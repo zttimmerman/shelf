@@ -1,0 +1,2 @@
+// lint-gate: target=web/fixture_arm64_test.go expect=tree-check match=GOOS/GOARCH file name suffix
+package web

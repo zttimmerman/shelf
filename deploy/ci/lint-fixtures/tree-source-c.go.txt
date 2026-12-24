@@ -1,0 +1,2 @@
+// lint-gate: target=internal/web/fixture.c expect=tree-check match=non-Go source files are not allowed
+// any content: the file name alone fails

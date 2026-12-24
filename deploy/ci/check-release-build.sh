@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # check-release-build.sh checks that a binary was built with the release
 # settings from deploy/ci/build-release.sh (E01-REQ-47):
-#   CGO_ENABLED=0, -trimpath=true and no -tags, from `go version -m`;
-#   -ldflags="-s -w", from the binary itself (see below).
+#   - the exact build settings in `go version -m`: -buildmode=exe,
+#     -compiler=gc, -trimpath=true, CGO_ENABLED=0, GOOS=linux, GOARCH=amd64,
+#     GOAMD64=v1, and vcs.modified=false when vcs info is present. Any other
+#     setting fails: -tags, -gcflags, -asmflags, -ldflags, GOEXPERIMENT,
+#     GOFIPS140, -race, DefaultGODEBUG and the rest.
+#   - -ldflags="-s -w", from the binary itself (see below).
+#   - reproducibility: build-release.sh, run again from this checkout into a
+#     temp path, gives the same SHA-256. This catches what build info cannot
+#     show, such as -X or other -ldflags, and a different Go toolchain.
 #
 # Why -s -w is not read from `go version -m`: Go leaves -ldflags out of the
 # build info whenever -trimpath is set (go.dev/issue/52372), so a release
@@ -10,20 +17,25 @@
 # no symbol table (`go tool nm` says "no symbol section"), and -w leaves no
 # DWARF (no .debug_* or .zdebug_* ELF section, from readelf).
 #
-# It is deliberately small. Story 11's check-release-exclusion.sh (X-2) also
-# reads these build-info fields, with its stand-in checks.
+# vcs.modified=false needs a clean checkout: build from a committed tree.
+# When the build has no vcs info at all (no .git, or -buildvcs=false) that
+# check is skipped with an ok line saying so; CI's checkout has vcs info.
+#
+# Story 11's check-release-exclusion.sh (X-2) also reads these build-info
+# fields, with its stand-in checks.
 #
 # Usage:
 #   deploy/ci/check-release-build.sh <binary>
 #   deploy/ci/check-release-build.sh --self-test
 # Prints ok or FAIL per check; runs every check, then exits non-zero on any
-# FAIL. --self-test builds the release binary and four wrong ones, and fails
-# unless the check passes the first and fails each wrong one, naming the
-# setting.
+# FAIL. --self-test builds the release binary and wrong ones, and fails unless
+# the check passes the first and fails each wrong one, naming the setting.
 set -uo pipefail
 
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+
 check() {
-	local bin=$1 fails=0 info syms sections
+	local bin=$1 fails=0 info syms sections key val want work='' sum_bin sum_ref out
 	ok()   { printf 'ok   %s\n' "$*"; }
 	fail() { printf 'FAIL %s\n' "$*"; fails=$((fails + 1)); }
 
@@ -32,15 +44,51 @@ check() {
 		return 1
 	fi
 	# Build settings lines look like "<tab>build<tab>KEY=VALUE".
-	setting() { awk -F'\t' -v k="$1" '$2 == "build" && index($3, k "=") == 1 { print substr($3, length(k) + 2) }' <<<"$info"; }
+	local -A settings=()
+	local kv
+	while IFS= read -r kv; do
+		[[ -n $kv ]] || continue
+		key=${kv%%=*}
+		val=${kv#*=}
+		settings[$key]=$val
+	done < <(awk -F'\t' '$2 == "build" { print $3 }' <<<"$info")
 
-	if [[ $(setting CGO_ENABLED) == 0 ]]; then ok "CGO_ENABLED=0"; else fail "CGO_ENABLED is '$(setting CGO_ENABLED)', want 0"; fi
-	if [[ $(setting -trimpath) == true ]]; then ok "-trimpath=true"; else fail "-trimpath is '$(setting -trimpath)', want true"; fi
-	if awk -F'\t' '$2 == "build" && index($3, "-tags=") == 1 { found = 1 } END { exit !found }' <<<"$info"; then
-		fail "-tags=$(setting -tags) is set; the release build uses no build tags"
+	# The exact settings a release build has, as KEY=VALUE.
+	local -a required=(-buildmode=exe -compiler=gc -trimpath=true CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1)
+	local -A expected=()
+	for want in "${required[@]}"; do
+		key=${want%%=*}
+		val=${want#*=}
+		expected[$key]=1
+		if [[ ${settings[$key]-} == "$val" ]]; then
+			ok "$want"
+		elif [[ -v settings[$key] ]]; then
+			fail "$key is '${settings[$key]}', want $val"
+		else
+			fail "$key is not set, want $val"
+		fi
+	done
+
+	# vcs info: allowed, and then the tree must have been clean.
+	if [[ -v settings[vcs] ]]; then
+		expected[vcs]=1 expected[vcs.revision]=1 expected[vcs.time]=1 expected[vcs.modified]=1
+		if [[ ${settings[vcs.modified]-} == false ]]; then
+			ok "vcs.modified=false (built from commit ${settings[vcs.revision]-?})"
+		else
+			fail "vcs.modified is '${settings[vcs.modified]-}', want false: build from a clean, committed tree"
+		fi
 	else
-		ok "no -tags"
+		ok "no vcs info in the build (not built in a checkout); vcs.modified not checked"
 	fi
+
+	# Anything else is a setting the release build never has.
+	for key in "${!settings[@]}"; do
+		[[ -v expected[$key] ]] && continue
+		case $key in
+		-tags) fail "-tags=${settings[$key]} is set; the release build uses no build tags" ;;
+		*) fail "$key=${settings[$key]} is set; the release build has no $key" ;;
+		esac
+	done
 
 	syms=$(go tool nm "$bin" 2>&1)
 	if [[ $syms == *"no symbol section"* ]]; then
@@ -58,6 +106,22 @@ check() {
 		ok '-ldflags -w: no DWARF sections'
 	fi
 
+	# Reproducibility: the release command, run again, gives the same bytes.
+	if ! work=$(mktemp -d "${TMPDIR:-/tmp}/shelf-release-rebuild.XXXXXX"); then
+		fail "reproducibility: mktemp failed"
+	elif ! out=$(env GOOS=linux GOARCH=amd64 "$repo/deploy/ci/build-release.sh" "$work/shelf" 2>&1); then
+		fail "reproducibility: build-release.sh failed: $out"
+	else
+		sum_bin=$(sha256sum "$bin" | cut -d' ' -f1)
+		sum_ref=$(sha256sum "$work/shelf" | cut -d' ' -f1)
+		if [[ -n $sum_bin && $sum_bin == "$sum_ref" ]]; then
+			ok "reproducible: SHA-256 $sum_bin matches a fresh build-release.sh build"
+		else
+			fail "reproducibility: SHA-256 $sum_bin differs from a fresh release build ($sum_ref)"
+		fi
+	fi
+	[[ -n ${work-} ]] && rm -rf "$work"
+
 	if [[ $fails -ne 0 ]]; then
 		printf '%d check(s) FAILED for %s\n' "$fails" "$bin"
 		return 1
@@ -66,8 +130,7 @@ check() {
 }
 
 self_test() {
-	local repo work fails=0 out
-	repo=$(cd "$(dirname "$0")/../.." && pwd)
+	local work fails=0 out
 	work=$(mktemp -d "${TMPDIR:-/tmp}/shelf-release-check.XXXXXX") || { echo "FAIL mktemp"; return 1; }
 	trap 'rm -rf "$work"' RETURN
 
@@ -83,23 +146,26 @@ self_test() {
 		fails=$((fails + 1))
 	fi
 
-	# name | expected text in the FAIL line | env and flags of the wrong build
+	# name | expected text in a FAIL line | env of the wrong build | go build
+	# flags, separated by ';'
 	local cases=(
-		"no-trimpath|-trimpath is|CGO_ENABLED=0|-ldflags=-s -w"
+		"no-trimpath|-trimpath is not set|CGO_ENABLED=0|-ldflags=-s -w"
 		"no-strip|-ldflags -s missing|CGO_ENABLED=0|-trimpath"
-		"tags|-tags=|CGO_ENABLED=0|-trimpath -ldflags=-s -w -tags=devstandin"
-		"cgo|CGO_ENABLED is '1'|CGO_ENABLED=1|-trimpath -ldflags=-s -w"
+		"tags|-tags=devstandin is set|CGO_ENABLED=0|-trimpath;-ldflags=-s -w;-tags=devstandin"
+		"cgo|CGO_ENABLED is '1'|CGO_ENABLED=1|-trimpath;-ldflags=-s -w"
+		"arm64|GOARCH is 'arm64'|CGO_ENABLED=0 GOARCH=arm64|-trimpath;-ldflags=-s -w"
+		"goamd64|GOAMD64 is 'v3'|CGO_ENABLED=0 GOAMD64=v3|-trimpath;-ldflags=-s -w"
+		"gcflags|-gcflags=all=-N is set|CGO_ENABLED=0|-trimpath;-ldflags=-s -w;-gcflags=all=-N"
+		"ldflags-X|differs from a fresh release build|CGO_ENABLED=0|-trimpath;-ldflags=-s -w -X main.x=y"
 	)
-	local c name want cgo flags
+	local c name want envs flags
 	for c in "${cases[@]}"; do
-		IFS='|' read -r name want cgo flags <<<"$c"
-		local args=()
-		case $flags in
-		*-ldflags=-s\ -w*) args+=("-ldflags=-s -w") ;;
-		esac
-		[[ $flags == *-trimpath* ]] && args+=(-trimpath)
-		[[ $flags == *-tags=devstandin* ]] && args+=(-tags=devstandin)
-		if ! (cd "$repo" && env "$cgo" GOWORK=off GOOS=linux GOARCH=amd64 GOFLAGS= go build "${args[@]}" -o "$work/$name" ./cmd/shelf); then
+		IFS='|' read -r name want envs flags <<<"$c"
+		local -a args=() envv=()
+		IFS=';' read -ra args <<<"$flags"
+		IFS=' ' read -ra envv <<<"$envs"
+		if ! (cd "$repo" && env -u GOEXPERIMENT -u GOFIPS140 -u GOAMD64 GOENV=off GOTOOLCHAIN=local GOWORK=off GOOS=linux GOARCH=amd64 GOFLAGS= "${envv[@]}" \
+			go build "${args[@]}" -o "$work/$name" ./cmd/shelf); then
 			echo "FAIL self-test $name: build failed"
 			fails=$((fails + 1))
 			continue

@@ -1,0 +1,8 @@
+// lint-gate: target=web/fixture.go expect=depguard match=INV-02: go/importer runs the go command
+// INV-02: go/importer runs the go command to load export data.
+package web
+
+import "go/importer"
+
+// Importer is exported so the unused linter does not fire.
+var Importer = importer.Default()

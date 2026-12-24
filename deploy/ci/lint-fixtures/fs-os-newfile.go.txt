@@ -1,0 +1,8 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 fs: os file calls go through internal/fsroot
+// INV-01: os.NewFile wraps a raw descriptor.
+package web
+
+import "os"
+
+// File is exported so the unused linter does not fire.
+var File = os.NewFile(3, "x")

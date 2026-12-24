@@ -1,0 +1,10 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 fs: filepath walks, globs and symlink reads go through internal/fsroot
+// INV-01: filepath.Glob reads directories outside internal/fsroot.
+package web
+
+import "path/filepath"
+
+// List is exported so the unused linter does not fire.
+func List() ([]string, error) {
+	return filepath.Glob("x/*")
+}

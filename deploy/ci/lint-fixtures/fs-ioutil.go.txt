@@ -1,0 +1,10 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 fs: io/ioutil is banned, use internal/fsroot
+// INV-01: io/ioutil reads files outside internal/fsroot.
+package web
+
+import "io/ioutil"
+
+// Read is exported so the unused linter does not fire.
+func Read() ([]byte, error) {
+	return ioutil.ReadFile("x")
+}

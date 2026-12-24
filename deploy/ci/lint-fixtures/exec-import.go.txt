@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=depguard match=INV-02: no process execution
+// lint-gate: target=internal/web/fixture.go expect=depguard match=INV-02: no os/exec
 // INV-02: importing os/exec.
 package web
 

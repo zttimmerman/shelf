@@ -1,0 +1,4 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=import line not in gofmt form
+package web
+
+import "fmt"; import x "os/exec"

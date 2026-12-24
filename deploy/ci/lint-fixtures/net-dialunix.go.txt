@@ -1,0 +1,14 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 net: no unix sockets or descriptor-backed conns
+// INV-01: a unix socket is a filesystem path.
+package web
+
+import "net"
+
+// Dial is exported so the unused linter does not fire.
+func Dial() error {
+	c, err := net.DialUnix("unix", nil, nil)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}

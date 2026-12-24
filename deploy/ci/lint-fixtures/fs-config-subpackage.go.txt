@@ -1,0 +1,10 @@
+// lint-gate: target=internal/config/sub/fixture.go expect=forbidigo match=INV-01 fs: os file calls go through internal/fsroot
+// INV-01: the internal/config exception does not cover its subpackages.
+package sub
+
+import "os"
+
+// Read is exported so the unused linter does not fire.
+func Read() ([]byte, error) {
+	return os.ReadFile("x")
+}

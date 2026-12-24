@@ -1,0 +1,4 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=escaped import path
+package web
+
+import x "os\x2fexec"

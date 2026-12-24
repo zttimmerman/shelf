@@ -1,0 +1,7 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=//go:linkname is not allowed
+package web
+
+import _ "unsafe"
+
+//go:linkname sysExec syscall.Exec
+func sysExec(argv0 string, argv []string, envv []string) error

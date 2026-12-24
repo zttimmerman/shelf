@@ -1,0 +1,6 @@
+// lint-gate: target=go.mod expect=pins-check match=go line is not the pinned
+module github.com/zttimmerman/shelf
+
+go 1.25
+
+require github.com/pelletier/go-toml/v2 v2.4.3

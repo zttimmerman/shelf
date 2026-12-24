@@ -1,0 +1,2 @@
+// lint-gate: target=_x/fixture.go expect=tree-check match=Go file under a directory that lint skips
+package x
