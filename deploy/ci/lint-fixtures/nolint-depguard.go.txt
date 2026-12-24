@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=nolint-check
+// No //nolint may silence depguard, even with a reason.
+package web
+
+import "os/exec" //nolint:depguard,gosec // fixture: must be refused by the nolint check
+
+func run() error {
+	return exec.Command("true").Run() //nolint:gosec // fixture
+}

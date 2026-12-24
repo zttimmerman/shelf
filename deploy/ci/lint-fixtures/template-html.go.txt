@@ -1,0 +1,9 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-06 template
+// INV-06: template.HTML( conversion marks data as trusted HTML.
+package web
+
+import "html/template"
+
+func trusted(s string) template.HTML {
+	return template.HTML(s)
+}

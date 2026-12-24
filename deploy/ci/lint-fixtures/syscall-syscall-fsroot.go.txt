@@ -1,0 +1,10 @@
+// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-02 exec
+// INV-02: raw syscall.Syscall (here execve) fails even inside internal/fsroot.
+package fsroot
+
+import "syscall"
+
+func execve() syscall.Errno {
+	_, _, errno := syscall.Syscall(syscall.SYS_EXECVE, 0, 0, 0)
+	return errno
+}

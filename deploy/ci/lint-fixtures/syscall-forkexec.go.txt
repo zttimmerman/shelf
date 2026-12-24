@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-02 exec
+// INV-02: syscall.ForkExec.
+package web
+
+import "syscall"
+
+func fork() (int, error) {
+	return syscall.ForkExec("/bin/true", nil, nil)
+}

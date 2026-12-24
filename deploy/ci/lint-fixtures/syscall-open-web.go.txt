@@ -1,0 +1,13 @@
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 syscall
+// INV-01: raw syscall.Open outside internal/fsroot, internal/config and internal/state.
+package web
+
+import "syscall"
+
+func open() error {
+	fd, err := syscall.Open("x", syscall.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	return syscall.Close(fd)
+}

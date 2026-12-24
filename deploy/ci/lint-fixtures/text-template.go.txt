@@ -1,0 +1,12 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-06 template
+// INV-06: text/template used to build a page.
+package web
+
+import (
+	"io"
+	"text/template"
+)
+
+func page(w io.Writer, name string) error {
+	return template.Must(template.New("p").Parse("<p>{{.}}</p>")).Execute(w, name)
+}

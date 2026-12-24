@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-02 exec
+// INV-02: syscall.Exec.
+package web
+
+import "syscall"
+
+func execve() error {
+	return syscall.Exec("/bin/true", nil, nil)
+}

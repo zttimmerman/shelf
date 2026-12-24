@@ -1,0 +1,16 @@
+// lint-gate: target=internal/config/fixture.go expect=pass
+// INV-01 exception: internal/config may read its own config file.
+package config
+
+import "os"
+
+const configPath = "/config/shelf.toml"
+
+// ReadConfig is exported so the unused linter does not fire.
+func ReadConfig() error {
+	f, err := os.Open(configPath)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}

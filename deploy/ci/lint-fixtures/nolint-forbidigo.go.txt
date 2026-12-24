@@ -1,0 +1,13 @@
+// lint-gate: target=internal/web/fixture.go expect=nolint-check
+// No //nolint may silence forbidigo or depguard, even with a reason.
+package web
+
+import "os"
+
+func open() error {
+	f, err := os.Open("x") //nolint:forbidigo // fixture: must be refused by the nolint check
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}

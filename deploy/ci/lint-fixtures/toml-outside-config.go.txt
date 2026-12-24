@@ -1,0 +1,9 @@
+// lint-gate: target=web/fixture.go expect=depguard match=E01-REQ-44: only internal/config
+// E01-REQ-44: go-toml imported outside internal/config.
+package web
+
+import "github.com/pelletier/go-toml/v2"
+
+func decode(b []byte, v any) error {
+	return toml.NewDecoder(nil).Decode(v)
+}

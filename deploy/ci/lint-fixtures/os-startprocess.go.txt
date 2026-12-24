@@ -1,0 +1,13 @@
+// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-02 exec
+// INV-02: os.StartProcess, even in a package with the INV-01 exception.
+package fsroot
+
+import "os"
+
+func start() error {
+	p, err := os.StartProcess("/bin/true", nil, &os.ProcAttr{})
+	if err != nil {
+		return err
+	}
+	return p.Release()
+}

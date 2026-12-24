@@ -1,0 +1,9 @@
+// lint-gate: target=internal/config/fixture.go expect=forbidigo match=E01-REQ-44 toml
+// E01-REQ-44: toml.Unmarshal ignores unknown keys, even in internal/config.
+package config
+
+import "github.com/pelletier/go-toml/v2"
+
+func decode(b []byte, v any) error {
+	return toml.Unmarshal(b, v)
+}
