@@ -1,0 +1,9 @@
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 http
+// INV-01 http: http.NewFileTransport serves files from a directory.
+package web
+
+import "net/http"
+
+func transport() http.RoundTripper {
+	return http.NewFileTransport(nil)
+}

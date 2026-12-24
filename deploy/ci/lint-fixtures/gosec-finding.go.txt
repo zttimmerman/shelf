@@ -1,5 +1,5 @@
-// lint-gate: target=internal/web/fixture.go expect=gosec
-// INV-15: a gosec finding (G401, MD5) blocks.
+// lint-gate: target=internal/web/fixture.go expect=gosec match=G401
+// INV-15: a gosec finding blocks (G401 on md5.Sum; the import also trips G501).
 package web
 
 import "crypto/md5"

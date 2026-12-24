@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=depguard setup=unlisted-module
+// lint-gate: target=internal/web/fixture.go expect=depguard setup=unlisted-module match=not allowed from list 'main'
 // INV-15: a module that is not on the depguard allowlist.
 package web
 

@@ -3,10 +3,12 @@
 # should, and checks the pins and suppressions that lint alone cannot see.
 #
 # Each deploy/ci/lint-fixtures/*.go.txt starts with a header line:
-#   // lint-gate: target=<path in repo> expect=<linter|pass|nolint-check> [setup=unlisted-module]
+#   // lint-gate: target=<path in repo> expect=<linter|pass|nolint-check> [setup=unlisted-module] [match=<text>]
+# match= comes last and takes the rest of the line, spaces included.
 # For each fixture the script copies the module to a fresh temp dir, drops the
 # fixture in at <target>, and runs `golangci-lint run`. A linter fixture must
-# make golangci-lint exit non-zero with an issue from that linter; a `pass`
+# make golangci-lint exit non-zero with one issue line that starts with the
+# target path, ends with "(<linter>)" and holds the match text; a `pass`
 # fixture must lint clean; a `nolint-check` fixture must fail the nolint check
 # below.
 #
@@ -128,6 +130,7 @@ for fx in "${cases[@]}"; do
 	target=$(sed -nE 's/.*[[:space:]]target=([^[:space:]]+).*/\1/p' <<<"$header")
 	expect=$(sed -nE 's/.*[[:space:]]expect=([^[:space:]]+).*/\1/p' <<<"$header")
 	setup=$(sed -nE 's/.*[[:space:]]setup=([^[:space:]]+).*/\1/p' <<<"$header")
+	match=$(sed -nE 's/.*[[:space:]]match=(.*)$/\1/p' <<<"$header")
 	if [[ $header != '// lint-gate: '* || -z $target || -z $expect || $target == *..* || $target == /* ]]; then
 		fail "$name: bad header: $header"
 		continue
@@ -172,10 +175,12 @@ for fx in "${cases[@]}"; do
 		fi
 	elif [[ $code -eq 0 ]]; then
 		fail "$name: lint passed; expected $expect to fail"
-	elif grep -qF "($expect)" <<<"$out" && grep -qF "$target" <<<"$out"; then
-		ok "$name: $expect fails (exit $code)"
+	elif with=${match:+" with \"$match\""}; awk -v t="$target:" -v e="($expect)" -v m="$match" '
+		index($0, t) == 1 && substr($0, length($0) - length(e) + 1) == e && index($0, m) { found = 1 }
+		END { exit !found }' <<<"$out"; then
+		ok "$name: $expect fails$with (exit $code)"
 	else
-		fail "$name: exit $code, but no $expect issue in $target:"$'\n'"$out"
+		fail "$name: exit $code, but no $expect issue$with on a $target line:"$'\n'"$out"
 	fi
 done
 

@@ -3,15 +3,15 @@ title: 'CI gates and pinned dependencies guard every build'
 type: feature
 ticket: '10'
 created: '2026-12-23'
-status: in-progress
+status: in-review
 baseline_revision: 'f19efeb9dcd9155e5cba8139804976074833e456'
 route: full
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
-review_loop_iteration: 0
+review: quick
+review_source: pinned
+lenses_ran: [quick]
+review_loop_iteration: 1
 context:
   - docs/security-invariants.md
   - _bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md
@@ -36,6 +36,10 @@ context:
 
 **Always:** INV-01 (fs lint ban, no `http.FileServer`), INV-02 (no exec), INV-06 (`html/template` only, `/static`-only scripts and styles), INV-15 (exact pins, strict allowlist, `govulncheck` and `gosec` block). Every suppression carries a written reason. Every gate is proven by a fixture that makes it fail.
 
+**Decisions (author, 2026-12-24, review pass 1):**
+- `syscall` is banned: every `syscall` identifier fails `forbidigo` outside `internal/fsroot`, `internal/config` and `internal/state`; raw `syscall.Syscall*`/`RawSyscall*` and the exec calls fail everywhere; `http.NewFileTransport` and `http.NewFileTransportFS` join the INV-01 http ban. A later package that needs `syscall` (story 8, Landlock) is added to the exclusion in a reviewed config change.
+- Release flags are proven from the binary: `CGO_ENABLED=0`, `-trimpath=true` and no `-tags` from `go version -m`; `-s` by no symbol table and `-w` by no DWARF section, because Go omits `-ldflags` from build info under `-trimpath`.
+
 **Never:** config loading, decode function, listeners or routes (story 5); the stand-in exclusion script `check-release-exclusion.sh` and its X-checks (story 11); the Dockerfile (story 7); a new Go dependency beyond go-toml; third-party GitHub Actions beyond `actions/checkout` and `actions/setup-go`, each pinned by commit SHA.
 
 ## I/O & Edge-Case Matrix
@@ -45,6 +49,7 @@ context:
 | INV-01 | Banned fs API outside the allowed packages | Fixture calling `os.Open` in `internal/web`; one using `http.FileServer` inside `internal/fsroot` | `forbidigo` fails on each | Script reports FAIL if lint passes |
 | INV-01 | Allowed package | Same `os.Open` call in `internal/config` | Lint passes | — |
 | INV-02 | Exec | Fixtures importing `os/exec`, `plugin`; calling `os.StartProcess`, `syscall.Exec`, `syscall.ForkExec` | `depguard` (imports) or `forbidigo` (calls) fails on each | as above |
+| INV-01, INV-02 | Raw syscalls | Fixture calling `syscall.Open` in `internal/web`; fixture calling `syscall.Syscall` inside `internal/fsroot`; fixture calling `http.NewFileTransport` | `forbidigo` fails on each | as above |
 | INV-06 | Unsafe templating | Fixture using `text/template`; fixture calling `template.HTML(` | `forbidigo` fails on each | as above |
 | INV-15 | Unlisted module | Fixture importing a module not on the allowlist | `depguard` fails | as above |
 | E01-REQ-44 | go-toml misuse | Fixture importing go-toml outside `internal/config`; fixture calling `toml.Unmarshal` (in `internal/config`) | `depguard` / `forbidigo` fails | as above |
@@ -53,7 +58,7 @@ context:
 | E01-REQ-45 (I3) | Bad page | Page HTML with a cross-origin script, a stylesheet outside `/static/`, an inline `<script>` or `<style>`, a missing or altered `htmx-config` tag | Page check reports each; the template test fails | — |
 | E01-REQ-45 | Static GET | `GET /static/htmx.min.js`, `GET /static/shelf.css` | 200; `text/javascript; charset=utf-8` / `text/css; charset=utf-8`; `nosniff`; CSS holds both indicator rules | — |
 | E01-REQ-45 | Static miss | `GET /static/nope.js`, `/static/`, `/static/../x`, `POST /static/htmx.min.js` | 404 for unknown names; 405 for non-GET/HEAD | — |
-| E01-REQ-47 | Release build | `go version -m` on the release binary | `CGO_ENABLED=0`, `-trimpath=true`, `-ldflags="-s -w"`, no `-tags` | Check script exits non-zero naming the missing setting |
+| E01-REQ-47 | Release build | `go version -m` on the release binary | `CGO_ENABLED=0`, `-trimpath=true`, no `-tags`; no symbol table (`-s`) and no DWARF section (`-w`) in the binary | Check script exits non-zero naming the missing setting |
 
 </frozen-after-approval>
 
@@ -99,8 +104,22 @@ context:
 ## Plan Change Log
 
 - 2026-12-23, `-ldflags` not in `go version -m`: Go omits `-ldflags` from build info whenever `-trimpath` is set (go.dev/issue/52372; `cmd/go/internal/load/pkg.go`). The release binary therefore never shows `-ldflags="-s -w"` there, so the matrix row's literal check is impossible. `check-release-build.sh` reads `CGO_ENABLED`, `-trimpath` and `-tags` from `go version -m`, and checks `-s` by `go tool nm` reporting "no symbol section" and `-w` by no `.debug_*`/`.zdebug_*` ELF section (`readelf -S`). Story 11's X-2 (stand-in ADR) assumes the same field and needs the same change. `--self-test` builds four wrong binaries (no `-trimpath`, no `-s -w`, `-tags`, `CGO_ENABLED=1`) to prove the check fails on each; CI runs it.
+- 2026-12-24, review pass 1 intent gaps (#3 syscall route, #7 frozen `-ldflags` row): the author decided both; the decisions are in the frozen block. Both are additive to the built code, so it was patched in place rather than reverted. KEEP: everything else in the build, including the binary-based `-s -w` check and its `--self-test`.
 
 ## Review Triage Log
+
+Pass 1 (quick lens), 2026-12-23. Verdicts: high 0, medium 4, low 3, false 0, maybe-false 0.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---|---|---|---|
+| 1 | `gosec-nosec-no-reason` fixture passes even if a bare `#nosec` were honoured: the unsuppressed `crypto/md5` import trips G501 | medium | patch | Reproduced: with G501 suppressed (with a reason) the bare `#nosec G401` still reports G401, and adding `-- reason` clears it. So the setting works but the fixture does not prove it. Suppress G501 in the fixture and require G401 |
+| 2 | INV-01 http fixture calls `http.FileServerFS`, not `http.FileServer` named by INV-01 and the matrix | low | patch | Fixture line 8. Direct fix: call `http.FileServer` |
+| 3 | Bans leave `syscall.Open`/`Unlink`/..., raw `syscall.Syscall` with `SYS_EXECVE`, and `http.NewFileTransport(FS)` open | medium | intent_gap | `syscall` is in `$gostd`; no forbidigo pattern covers these. Closing it decides which packages may use `syscall` (story 5's owner check, story 8's Landlock), which the frozen intent does not settle |
+| 4 | `check-lint-gates.sh` matches the linter tag and target path anywhere in the output, not on one issue line, and never checks the rule or message | medium | patch | Line 175. That is what let #1 pass for the wrong reason. Match one issue line holding the target, the `(linter)` tag and an optional `match=` text from the fixture header |
+| 5a | Page check renders each page with nil data only | low | reject + note | No pages exist yet; a fix now is speculative. Ticket note for story 5 to render pages with representative data |
+| 5b | Page check misses `hx-on:*` attributes, which the htmx ADR bans | low | patch | `onAttrRe` is `\son[a-z]+\s*=`. Direct fix: extend the regex and add a fixture |
+| 6 | `concurrency` with `cancel-in-progress: true` also cancels `main` push runs | medium | patch | Two quick merges leave the first merge commit with no gate result. Cancel only on `pull_request` |
+| 7 | The frozen matrix row "`go version -m` shows `-ldflags="-s -w"`" was changed by a Change Log entry, not by the human; stand-in ADR X-2 has the same flaw | medium | intent_gap | Go omits `-ldflags` under `-trimpath` (verified on `bin/shelf`). The frozen row needs the author's renegotiation; story 11 needs a note |
 
 ## Design Notes
 

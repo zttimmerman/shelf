@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=nolintlint
+// lint-gate: target=internal/web/fixture.go expect=nolintlint match=should mention specific linter
 // Every //nolint must name a linter and give a reason.
 package web
 

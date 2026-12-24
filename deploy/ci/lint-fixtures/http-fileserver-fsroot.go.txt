@@ -1,9 +1,9 @@
-// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo
+// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-01 http
 // INV-01 http: http.FileServer is banned even inside internal/fsroot.
 package fsroot
 
 import "net/http"
 
 func handler() http.Handler {
-	return http.FileServerFS(nil)
+	return http.FileServer(nil)
 }

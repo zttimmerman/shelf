@@ -1,8 +1,8 @@
-// lint-gate: target=internal/web/fixture.go expect=gosec
+// lint-gate: target=internal/web/fixture.go expect=gosec match=G401
 // A #nosec without a "-- reason" suppresses nothing.
 package web
 
-import "crypto/md5"
+import "crypto/md5" // #nosec G501 -- fixture: suppressed with a reason, so only the bare #nosec G401 below can fail
 
 func sum(b []byte) [16]byte {
 	return md5.Sum(b) // #nosec G401

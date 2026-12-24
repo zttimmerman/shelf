@@ -75,16 +75,24 @@ linters:
           pkg: '^io/ioutil$'
           msg: "INV-01 fs: use internal/fsroot"
         # INV-01 http: never excluded, not even in internal/fsroot.
-        - pattern: '^http\.(Dir|FileServer|FileServerFS|ServeFile|ServeFileFS|FS)$'
+        - pattern: '^http\.(Dir|FileServer|FileServerFS|ServeFile|ServeFileFS|FS|NewFileTransport|NewFileTransportFS)$'
           pkg: '^net/http$'
           msg: "INV-01 http: serve files through Shelf's own handlers"
         # INV-02: no process execution.
         - pattern: '^os\.StartProcess$'
           pkg: '^os$'
           msg: "INV-02 exec: no process execution"
-        - pattern: '^syscall\.(Exec|ForkExec|StartProcess)$'
+        # Never excluded: raw syscalls can reach execve or any fs call.
+        - pattern: '^syscall\.(Exec|ForkExec|StartProcess|Syscall|Syscall6|RawSyscall|RawSyscall6)$'
           pkg: '^syscall$'
-          msg: "INV-02 exec: no process execution"
+          msg: "INV-02 exec: no process execution or raw syscalls"
+        # INV-01 syscall: syscall is a route around os.Root. Excluded only in
+        # internal/fsroot, internal/config and internal/state; a later package
+        # that needs it (story 8, Landlock) joins the exclusion in a reviewed
+        # config change.
+        - pattern: '^syscall\..*$'
+          pkg: '^syscall$'
+          msg: "INV-01 syscall: use internal/fsroot"
         # INV-06: HTML comes from html/template only, with no trusted-content
         # conversions.
         - pattern: '^template\..*$'
@@ -118,8 +126,9 @@ linters:
     generated: disable
     presets: []
     rules:
-      # INV-01 exceptions: only the "INV-01 fs:" bans, only these packages.
+      # INV-01 exceptions: only the "INV-01 fs:" and "INV-01 syscall:" bans,
+      # only these packages.
       - path: '^internal/(fsroot|config|state)/'
         linters:
           - forbidigo
-        text: "INV-01 fs:"
+        text: "INV-01 (fs|syscall):"

@@ -1,4 +1,4 @@
-// lint-gate: target=web/fixture.go expect=forbidigo
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 fs
 // INV-01: an import alias must not dodge the ban (analyze-types).
 package web
 

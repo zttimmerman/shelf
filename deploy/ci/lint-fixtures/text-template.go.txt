@@ -1,4 +1,4 @@
-// lint-gate: target=web/fixture.go expect=forbidigo
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-06 template
 // INV-06: text/template used to build a page.
 package web
 

@@ -29,6 +29,9 @@ var (
 	tagRe        = regexp.MustCompile(`(?s)<[a-zA-Z][^>]*>`)
 	styleAttrRe  = regexp.MustCompile(`(?i)\sstyle\s*=`)
 	onAttrRe     = regexp.MustCompile(`(?i)\son[a-z]+\s*=`)
+	// hx-on:*, hx-on::*, hx-on-* and data-hx-on* run inline code; the htmx pin
+	// ADR bans them.
+	hxOnAttrRe   = regexp.MustCompile(`(?i)\s(data-)?hx-on([:-][^\s=>]*)?\s*=`)
 	metaConfigRe = regexp.MustCompile(`(?i)<meta\b[^>]*name\s*=\s*["']?htmx-config`)
 	// staticURLRe is a same-origin path to one file directly under /static/.
 	staticURLRe = regexp.MustCompile(`^/static/[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
@@ -88,6 +91,9 @@ func checkPage(html string) []string {
 		}
 		if onAttrRe.MatchString(tag) {
 			problems = append(problems, "inline event handler attribute: "+tag)
+		}
+		if hxOnAttrRe.MatchString(tag) {
+			problems = append(problems, "htmx hx-on attribute: "+tag)
 		}
 	}
 
@@ -172,6 +178,10 @@ func TestCheckPageRejectsBadPages(t *testing.T) {
 		"inline style element":            inHead(`<style>body{color:red}</style>`),
 		"inline style attribute":          inBody(`<p style="color:red">x</p>`),
 		"inline event handler":            inBody(`<img src="/static/x.png" onerror="alert(1)">`),
+		"hx-on colon":                     inBody(`<button hx-on:click="alert(1)">x</button>`),
+		"hx-on double colon":              inBody(`<button hx-on::after-request="alert(1)">x</button>`),
+		"hx-on dash":                      inBody(`<button hx-on-click="alert(1)">x</button>`),
+		"data-hx-on":                      inBody(`<button data-hx-on:click="alert(1)">x</button>`),
 		"missing htmx-config":             strings.Replace(good, htmxConfigMeta, "", 1),
 		"altered htmx-config":             strings.Replace(good, `"allowEval":false`, `"allowEval":true`, 1),
 		"htmx-config with extra settings": strings.Replace(good, `"selfRequestsOnly":true}`, `"selfRequestsOnly":true,"withCredentials":true}`, 1),

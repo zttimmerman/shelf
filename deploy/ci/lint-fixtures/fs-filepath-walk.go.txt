@@ -1,4 +1,4 @@
-// lint-gate: target=cmd/shelf/fixture.go expect=forbidigo
+// lint-gate: target=cmd/shelf/fixture.go expect=forbidigo match=INV-01 fs
 // INV-01: filepath.WalkDir outside the allowed packages.
 package main
 

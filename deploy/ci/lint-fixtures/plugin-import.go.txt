@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=depguard
+// lint-gate: target=internal/web/fixture.go expect=depguard match=INV-02: no plugin loading
 // INV-02: importing plugin.
 package web
 
