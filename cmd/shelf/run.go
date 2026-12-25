@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zttimmerman/shelf/internal/audit"
 	"github.com/zttimmerman/shelf/internal/config"
 	"github.com/zttimmerman/shelf/internal/content"
 	"github.com/zttimmerman/shelf/internal/fsroot"
@@ -36,9 +37,10 @@ var errRefused = errors.New("refused to start")
 type loader func() (*config.Config, []config.Problem, error)
 
 // run starts Shelf and serves until ctx ends. Everything is checked before
-// either listener opens. ready, if not nil, gets the listeners' addresses. run
-// logs every error it returns.
-func run(ctx context.Context, log *slog.Logger, load loader, ready func(app, files net.Addr)) error {
+// either listener opens. stateDir holds Shelf's own files; run starts without
+// it, but then audits to stdout only. ready, if not nil, gets the listeners'
+// addresses. run logs every error it returns.
+func run(ctx context.Context, log *slog.Logger, load loader, stateDir string, ready func(app, files net.Addr)) error {
 	cfg, warnings, err := load()
 	if err != nil {
 		var ce *config.Error
@@ -83,6 +85,15 @@ func run(ctx context.Context, log *slog.Logger, load loader, ready func(app, fil
 		log.Error("route audit failed", "listener", "files", "error", err.Error())
 		return errRefused
 	}
+
+	// Closed when run returns, after both listeners have stopped, so no entry
+	// is written without the lock.
+	auditLog := audit.Open(stateDir, log)
+	defer func() {
+		if err := auditLog.Close(); err != nil {
+			log.Warn("audit file not closed cleanly", "error", err.Error())
+		}
+	}()
 
 	appLn, err := listen(ctx, cfg.AppListenPort)
 	if err != nil {

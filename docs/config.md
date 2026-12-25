@@ -88,3 +88,12 @@ Ports are whole numbers from 1 to 65535. The public ports are the ones browsers 
 - It must be a regular file that its group and others cannot write. If they can, Shelf refuses to start and logs the `chmod` to run.
 - It should belong to a user other than the one Shelf runs as, for example root with mode 0644. If Shelf's own user owns it, Shelf logs one warning and starts. Shelf should not run as root.
 - It holds no secrets in v1.
+
+## The state directory
+
+Shelf keeps its own files in the directory `state` next to the config file: `/config/state` for `/config/shelf.toml`, `/x/state` for `-config /x/a.toml`. No key changes this. For now it holds the audit log ([audit.md](audit.md)).
+
+- **The operator creates it**, writable by the user Shelf runs as. Shelf never creates it, because it writes nothing directly in the config file's directory.
+- If it is missing or Shelf cannot write it, Shelf logs one `ERROR` line at start and runs, but audits to stdout only. Shelf needs no restart once it is fixed: the next audit entry reaches the file.
+- Two Shelf processes must not share one. The second runs, but audits to stdout only.
+- A `[[folder]]` cannot reach it, because no folder may contain, be or sit inside the config file's directory.

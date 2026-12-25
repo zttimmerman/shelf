@@ -21,6 +21,12 @@ Open `https://localhost`. The files port is `https://localhost:8443`. The stand-
 
 The config and sample folders are copied into the image. After you edit them, run `up --build` again. To stop: `docker compose -f deploy/dev/compose.yaml down`.
 
+Shelf's own files, for now the [audit log](audit.md), are in the named volume `state`, mounted at `/config/state`. It is the only place in the container that Shelf can write, and it outlives `down`; `down --volumes` deletes it. To read the audit log:
+
+```sh
+docker compose -f deploy/dev/compose.yaml cp shelf:/config/state/audit/audit.jsonl .
+```
+
 ## Sign in as someone else
 
 Set `STANDIN_LOGIN` (and `STANDIN_NAME`) and start again; Compose recreates the stand-in:

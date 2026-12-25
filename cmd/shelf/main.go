@@ -8,6 +8,7 @@ import (
 	"flag"
 	"os"
 	"os/signal"
+	"path/filepath"
 
 	"github.com/zttimmerman/shelf/internal/config"
 	"github.com/zttimmerman/shelf/internal/reqlog"
@@ -25,9 +26,15 @@ func main() {
 	load := func() (*config.Config, []config.Problem, error) {
 		return config.Load(*path, os.Geteuid())
 	}
-	if err := run(stopContext(), log, load, nil); err != nil {
+	if err := run(stopContext(), log, load, stateDir(*path), nil); err != nil {
 		os.Exit(1) // run has logged why
 	}
+}
+
+// stateDir is where Shelf keeps its own files: "state", next to the config
+// file. The operator creates it (docs/config.md).
+func stateDir(configPath string) string {
+	return filepath.Join(filepath.Dir(configPath), "state")
 }
 
 // stopContext returns a context that ends on the first SIGTERM, SIGINT, SIGHUP

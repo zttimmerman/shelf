@@ -154,6 +154,8 @@ jobs:
         run: deploy/ci/check-release-exclusion.sh bin/shelf
       - name: Exclusion check self-test
         run: deploy/ci/check-release-exclusion.sh --self-test
+      - name: Check the audit lock between processes
+        run: deploy/ci/check-audit-lock.sh bin/shelf
 
   dev-stack:
     runs-on: ubuntu-latest
