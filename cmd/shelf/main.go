@@ -1,14 +1,53 @@
-// Command shelf is the Shelf server. It is a placeholder until story 5 adds
-// config loading and listeners; it exists so the release build has a main
-// package to build.
+// Command shelf is the Shelf server. It reads one config file, refuses to
+// start on anything unsafe, and serves the app and files listeners on
+// 127.0.0.1.
 package main
 
 import (
-	"fmt"
+	"context"
+	"flag"
 	"os"
+	"os/signal"
+
+	"github.com/zttimmerman/shelf/internal/config"
+	"github.com/zttimmerman/shelf/internal/reqlog"
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "shelf: not runnable yet")
-	os.Exit(1)
+	path := flag.String("config", "/config/shelf.toml", "path to the config file")
+	flag.Parse()
+
+	log := reqlog.New(os.Stdout)
+	if flag.NArg() > 0 {
+		log.Error("shelf takes no arguments, only flags")
+		os.Exit(2)
+	}
+	load := func() (*config.Config, []config.Problem, error) {
+		return config.Load(*path, os.Geteuid())
+	}
+	if err := run(stopContext(), log, load, nil); err != nil {
+		os.Exit(1) // run has logged why
+	}
+}
+
+// stopContext returns a context that ends on the first SIGTERM, SIGINT, SIGHUP
+// or SIGQUIT. A second one then stops the process at once.
+//
+// Lint bans the syscall package here (INV-01), and with it syscall.SIGTERM, so
+// this listens to every signal and picks the four by name.
+func stopContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan os.Signal, 16)
+	signal.Notify(ch)
+	go func() {
+		for s := range ch {
+			switch s.String() {
+			case "terminated", "interrupt", "hangup", "quit":
+				signal.Stop(ch)
+				cancel()
+				return
+			}
+		}
+	}()
+	return ctx
 }

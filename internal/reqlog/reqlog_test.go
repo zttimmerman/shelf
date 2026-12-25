@@ -1,0 +1,176 @@
+package reqlog
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+const secret = "s3cr3t-m4rker"
+
+// leaks returns the log lines that hold any of the secrets.
+func leaks(log string, secrets ...string) []string {
+	var out []string
+	for line := range strings.Lines(log) {
+		for _, s := range secrets {
+			if strings.Contains(line, s) {
+				out = append(out, line)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// lines decodes every log line.
+func lines(t *testing.T, log string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for line := range strings.Lines(log) {
+		m := map[string]any{}
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("not a JSON line: %q", line)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func serve(t *testing.T, h http.HandlerFunc) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /x/{name}", h)
+	var buf bytes.Buffer
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/x/"+secret+"?q="+secret, nil)
+	req.Header.Set("Cookie", "__Host-session="+secret)
+	req.Header.Set("X-CSRF-Token", secret)
+	req.Header.Set("Tailscale-User-Login", secret)
+	Middleware(New(&buf), "app", mux).ServeHTTP(rec, req)
+	return rec, buf.String()
+}
+
+func TestOneLinePerRequest(t *testing.T) {
+	cases := []struct {
+		name       string
+		h          http.HandlerFunc
+		status     int
+		level, typ string
+	}{
+		{"writes nothing", func(http.ResponseWriter, *http.Request) {}, 200, "INFO", ""},
+		{"writes a body", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("x")) }, 200, "INFO", ""},
+		{"sets a status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(418) }, 418, "INFO", ""},
+		{"sends an interim status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(103); w.WriteHeader(204) }, 204, "INFO", ""},
+		{"panics with a string", func(http.ResponseWriter, *http.Request) { panic(secret) }, 500, "ERROR", "string"},
+		{"panics with an error", func(http.ResponseWriter, *http.Request) { panic(errors.New(secret)) }, 500, "ERROR", "*errors.errorString"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var id string
+			rec, log := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				id = ID(r.Context())
+				c.h(w, r)
+			})
+			got := lines(t, log)
+			if len(got) != 1 {
+				t.Fatalf("%d log lines, want 1: %s", len(got), log)
+			}
+			l := got[0]
+			if id == "" || l["request_id"] != id || l["route"] != "GET /x/{name}" || l["listener"] != "app" ||
+				l["status"] != float64(c.status) || l["level"] != c.level {
+				t.Errorf("unexpected line: %s", log)
+			}
+			if _, ok := l["duration_ms"].(float64); !ok {
+				t.Errorf("no duration: %s", log)
+			}
+			if typ, _ := l["panic_type"].(string); typ != c.typ {
+				t.Errorf("panic_type %q, want %q", typ, c.typ)
+			}
+			ts, _ := l["time"].(string)
+			if _, err := time.Parse(time.RFC3339, ts); err != nil || !strings.HasSuffix(ts, "Z") {
+				t.Errorf("time %q is not RFC 3339 UTC", ts)
+			}
+			if bad := leaks(log, secret); len(bad) > 0 {
+				t.Errorf("log holds a secret: %q", bad)
+			}
+			if rec.Code == 500 && (!strings.Contains(rec.Body.String(), id) || strings.Contains(rec.Body.String(), secret)) {
+				t.Errorf("500 body %q must hold the request ID and not the panic", rec.Body)
+			}
+		})
+	}
+}
+
+// TestPanicAfterResponseStarted wants the connection cut, so the client cannot
+// take half a response for a whole one.
+func TestPanicAfterResponseStarted(t *testing.T) {
+	for name, begin := range map[string]func(http.ResponseWriter) error{
+		"write": func(w http.ResponseWriter) error { _, err := w.Write([]byte("half")); return err },
+		"flush": func(w http.ResponseWriter) error { return http.NewResponseController(w).Flush() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			h := Middleware(New(&buf), "app", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := begin(w); err != nil {
+					t.Error(err)
+				}
+				panic(secret)
+			}))
+			rec := httptest.NewRecorder()
+			defer func() {
+				if v := recover(); v != http.ErrAbortHandler {
+					t.Errorf("recovered %v, want ErrAbortHandler", v)
+				}
+				if l := lines(t, buf.String()); len(l) != 1 || l[0]["status"] != float64(200) || l[0]["panic_type"] != "string" || len(leaks(buf.String(), secret)) > 0 {
+					t.Errorf("unexpected log: %s", &buf)
+				}
+				if strings.Contains(rec.Body.String(), "Request ID") {
+					t.Errorf("an error body was added to a started response: %q", rec.Body)
+				}
+			}()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		})
+	}
+}
+
+func TestUnmatchedRouteAndClientID(t *testing.T) {
+	var buf bytes.Buffer
+	req := httptest.NewRequest(http.MethodGet, "/"+secret, nil)
+	req.Header.Set("X-Request-Id", secret)
+	Middleware(New(&buf), "files", http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), req)
+	if l := lines(t, buf.String()); l[0]["route"] != "unmatched" || len(leaks(buf.String(), secret)) > 0 {
+		t.Errorf("unexpected log: %s", &buf)
+	}
+}
+
+func TestResponseControllerReachesWriter(t *testing.T) {
+	_, _ = serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush: %v", err)
+		}
+	})
+}
+
+func TestServerErrorLogCutsPanics(t *testing.T) {
+	var buf bytes.Buffer
+	l := ServerErrorLog(New(&buf), "app")
+	l.Printf("http: panic serving 127.0.0.1:1: %s\ngoroutine 1", secret)
+	l.Print("http: Accept error: too many open files")
+	got := lines(t, buf.String())
+	if len(got) != 2 || len(leaks(buf.String(), secret)) > 0 || !strings.Contains(buf.String(), "too many open files") {
+		t.Errorf("unexpected log: %s", &buf)
+	}
+}
+
+// TestLeaksFindsALeak proves the scrubbing checks above can fail.
+func TestLeaksFindsALeak(t *testing.T) {
+	var buf bytes.Buffer
+	New(&buf).Info("request", "cookie", "__Host-session="+secret)
+	if len(leaks(buf.String(), secret)) != 1 {
+		t.Error("a cookie value in a log line was not found")
+	}
+}
