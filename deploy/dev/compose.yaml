@@ -1,0 +1,48 @@
+# Shelf's development stack. FOR DEVELOPMENT ONLY: the stand-in signs in anyone
+# who can reach its ports. Never run this on a server, and never add another
+# service or network. See docs/dev-stack.md.
+#
+#   docker compose -f deploy/dev/compose.yaml up --build
+name: shelf-dev
+
+services:
+  shelf:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/shelf.Dockerfile
+      additional_contexts:
+        dev: .
+    # The stand-in shares this service's network, so its ports are declared
+    # here. Only this machine can reach them.
+    ports:
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:8443:8443"
+    sysctls:
+      # The stand-in is not root, and listens on 443.
+      net.ipv4.ip_unprivileged_port_start: "0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  standin:
+    build:
+      context: standin
+    # One network namespace: the stand-in reaches Shelf from 127.0.0.1, as
+    # Tailscale Serve does, and no other container can (INV-10).
+    network_mode: "service:shelf"
+    depends_on:
+      shelf:
+        condition: service_started
+        restart: true
+    environment:
+      # Who every request is signed in as. Unset takes the default; empty is
+      # refused at start.
+      STANDIN_LOGIN: "${STANDIN_LOGIN-alice@example.com}"
+      STANDIN_NAME: "${STANDIN_NAME-Alice Example}"
+      # The public ports. Each must match the port in ports: above and in
+      # shelf.toml (app_port, files_port).
+      STANDIN_APP_PORT: "443"
+      STANDIN_FILES_PORT: "8443"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

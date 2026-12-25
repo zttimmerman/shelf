@@ -1,0 +1,4 @@
+// lint-gate: target=deploy/dev/standin/go.work expect=standin-check match=go.work files are not allowed
+go 1.27.5
+
+use .

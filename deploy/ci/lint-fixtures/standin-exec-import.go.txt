@@ -1,0 +1,9 @@
+// lint-gate: target=deploy/dev/standin/fixture.go expect=depguard match=INV-02: no os/exec
+// INV-02: the stand-in importing os/exec.
+package main
+
+import "os/exec"
+
+func runTrue() error {
+	return exec.Command("true").Run()
+}

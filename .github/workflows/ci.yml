@@ -61,6 +61,16 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
+      # The development identity stand-in is a module of its own.
+      - name: Stand-in module, go mod tidy -diff
+        working-directory: deploy/dev/standin
+        run: go mod tidy -diff
+      - name: Stand-in module, go vet
+        working-directory: deploy/dev/standin
+        run: go vet ./...
+      - name: Stand-in module, go test
+        working-directory: deploy/dev/standin
+        run: go test ./...
 
   lint:
     runs-on: ubuntu-latest
@@ -79,6 +89,9 @@ jobs:
         run: golangci-lint config verify -c .golangci.yml
       - name: golangci-lint run
         run: golangci-lint run -c .golangci.yml ./...
+      - name: Stand-in module, golangci-lint run
+        working-directory: deploy/dev/standin
+        run: golangci-lint run -c "$GITHUB_WORKSPACE/.golangci.yml" ./...
 
   lint-gates:
     runs-on: ubuntu-latest
@@ -113,6 +126,9 @@ jobs:
         run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
       - name: govulncheck
         run: govulncheck ./...
+      - name: Stand-in module, govulncheck
+        working-directory: deploy/dev/standin
+        run: govulncheck ./...
 
   release:
     runs-on: ubuntu-latest
@@ -133,19 +149,39 @@ jobs:
         run: deploy/ci/check-release-build.sh bin/shelf
       - name: Release check self-test
         run: deploy/ci/check-release-build.sh --self-test
+      # The same bin/shelf: the release build, never a test build (E01-REQ-50).
+      - name: Check the release build excludes the identity stand-in
+        run: deploy/ci/check-release-exclusion.sh bin/shelf
+      - name: Exclusion check self-test
+        run: deploy/ci/check-release-exclusion.sh --self-test
+
+  dev-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Go reads the build info of the binary copied out of the stack.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Development stack
+        run: deploy/ci/check-dev-stack.sh
 
   # The one check to require: it passes only when every gate job succeeded.
   # A skipped, cancelled or failed job fails it (always() makes it run then).
   gates:
     if: always()
-    needs: [test, lint, lint-gates, vuln, release]
+    needs: [test, lint, lint-gates, vuln, release, dev-stack]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every gate job succeeded
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
-          WANT: '["success","success","success","success","success"]'
+          WANT: '["success","success","success","success","success","success"]'
         run: |
           compact=$(tr -d ' \n' <<<"$RESULTS")
           echo "job results: $compact"

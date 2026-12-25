@@ -1,6 +1,6 @@
 # CI gates
 
-Every pull request runs `.github/workflows/ci.yml`. Its five gate jobs enforce the security invariants (`docs/security-invariants.md`) that a machine can check. A sixth job, `gates`, passes only when all five succeeded, so it is the one check to require before a merge. A skipped, cancelled or failed job fails it.
+Every pull request runs `.github/workflows/ci.yml`. Its six gate jobs enforce the security invariants (`docs/security-invariants.md`) that a machine can check. A seventh job, `gates`, passes only when all six succeeded, so it is the one check to require before a merge. A skipped, cancelled or failed job fails it.
 
 | Job | What it runs |
 |---|---|
@@ -8,7 +8,10 @@ Every pull request runs `.github/workflows/ci.yml`. Its five gate jobs enforce t
 | `lint` | `golangci-lint config verify` and `golangci-lint run`, both with `-c .golangci.yml` |
 | `lint-gates` | `deploy/ci/check-lint-gates.sh` (below) |
 | `vuln` | `govulncheck ./...` |
-| `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)) |
+| `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)). Then `deploy/ci/check-release-exclusion.sh` on the same binary and `--self-test` (below) |
+| `dev-stack` | `deploy/ci/check-dev-stack.sh`: the [development stack](dev-stack.md) in Docker (below) |
+
+`test`, `lint` and `vuln` also run in the development identity stand-in's own module, `deploy/dev/standin`: `go mod tidy -diff`, `go vet`, `go test`, `golangci-lint` with the same `.golangci.yml`, and `govulncheck`.
 
 The workflow pins the Go environment: `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`, `GOPROXY=https://proxy.golang.org`, `GOSUMDB=sum.golang.org`, and `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY` and `GOINSECURE` empty.
 
@@ -25,7 +28,7 @@ It runs every check, prints `ok` or `FAIL` for each, and exits non-zero on any `
 - **Gate-config pin**: `.golangci.yml` must match the SHA-256 recorded in the script. Every rule, exclusion and setting in it is a gate.
 - **Messages**: every forbidigo `msg` and depguard `desc` is distinct, none contains another, and each is the `match=` of a fixture for that linter. A new ban therefore needs a fixture.
 - **Dependency pins** (`deploy/ci/pins.txt`): `go.sum` holds exactly the pinned lines. `go.mod` holds exactly the module line, the pinned `go` line and the pinned requires; a `toolchain`, `godebug`, `replace`, `exclude`, `retract`, `tool` or `ignore` directive fails. `go list -m all` lists only Shelf and the pinned modules, and the depguard allow list is exactly `$gostd`, Shelf and the pinned direct modules.
-- **Repo tree**, over every file git would commit, minus the allowlisted nested module (the Landlock probe):
+- **Repo tree**, over every file git would commit, minus the allowlisted nested modules (the Landlock probe and the identity stand-in):
   - no other nested `go.mod`, no `go.work`, no `vendor/` directory;
   - no assembly, `.syso`, C, C++, Objective-C, Fortran or SWIG files;
   - no `.go` file under a `_*`, `.*` or `testdata` directory, which `./...` skips but code can still import;
@@ -34,7 +37,31 @@ It runs every check, prints `ok` or `FAIL` for each, and exits non-zero on any `
   - no `//line` directive, which could move an issue into an excluded path;
   - imports read from the source, whatever the build tags: no `os/exec`, `plugin`, `unsafe`, `net/http/cgi`, `go/build`, `go/importer`, `text/template` or `import "C"`, no escaped import path, and no import line outside gofmt form;
   - no `//nolint` or `/* nolint */`, in any case, that is bare or names `all`, `forbidigo` or `depguard`.
+- **Stand-in module** (`deploy/dev/standin`): its `go.mod` holds exactly the module line and the pinned `go` line, and it has no `go.sum`, so it can import only the standard library. Its files pass the same repo-tree checks.
 - **Fixtures** (`deploy/ci/lint-fixtures/*.go.txt`): each one is dropped into a copy of the module and must fail its gate, naming the target file, the linter or check, and the expected message. The copy holds every top-level directory with Go code. A lint fixture must make golangci-lint exit 1 with no `typecheck` issue, and the clean copy must pass every check. The script header gives the fixture format.
+
+## `deploy/ci/check-release-exclusion.sh`
+
+It proves that a release binary cannot link, hold or enable the development identity stand-in, which can claim any identity (threat S5). The checks are those of the stand-in ADR (`_bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md`):
+
+| Check | Fails when |
+|---|---|
+| X-0 | a `go.work` file is anywhere in the checkout, tracked or not |
+| X-1 | the release build graph of `cmd/shelf` holds a stand-in package |
+| X-2 | the build info names the stand-in module, or `check-release-build.sh --settings` fails |
+| X-4 | the binary holds the stand-in's marker, module path or `STANDIN_` |
+| X-5 | the binary's flags are not exactly the list in the script (`-config`) |
+| X-6 | the binary accepts a stand-in config key, does not name it, or tries to open a port |
+
+It runs every check, prints `FAIL` for a check that cannot run, and exits non-zero on any `FAIL`. `--self-test` (X-10) makes four wrong builds in copies of the checkout: the stand-in as a dependency, through a `go.work`, a build tag, and no release flags. It fails unless the script passes a clean build and fails each wrong one, naming what is wrong. It also tries a missing binary and a program that accepts every stand-in key. X-7 is `TestConfigRefusesStandInKeys` in `internal/config`.
+
+A new Shelf flag must be added to `want_flags` in the script.
+
+## `deploy/ci/check-dev-stack.sh`
+
+With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack.
+
+`--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
 
 ## Changing the gates
 

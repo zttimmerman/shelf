@@ -1,0 +1,13 @@
+# What `docker build` with the repo root as its context never sees.
+# The development stack, the identity stand-in above all, stays out of every
+# image built from the root (stand-in ADR).
+deploy/dev/
+# No .git: the build then carries no vcs info, and history stays out.
+.git
+.claude/
+_bmad/
+_bmad-output/
+bin/
+dist/
+**/.env
+**/*.local.toml

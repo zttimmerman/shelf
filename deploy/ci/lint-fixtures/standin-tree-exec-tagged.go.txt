@@ -1,0 +1,6 @@
+// lint-gate: target=deploy/dev/standin/fixture_tag.go expect=standin-check match=imports os/exec, banned
+//go:build never
+
+package main
+
+import _ "os/exec"

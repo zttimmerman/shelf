@@ -21,11 +21,13 @@
 # When the build has no vcs info at all (no .git, or -buildvcs=false) that
 # check is skipped with an ok line saying so; CI's checkout has vcs info.
 #
-# Story 11's check-release-exclusion.sh (X-2) also reads these build-info
-# fields, with its stand-in checks.
+# --settings runs every check but the last, reproducibility. It is for X-2 in
+# check-release-exclusion.sh, which also checks binaries built with no .git
+# (the development image); a rebuild here has vcs info, so its bytes differ.
 #
 # Usage:
 #   deploy/ci/check-release-build.sh <binary>
+#   deploy/ci/check-release-build.sh --settings <binary>
 #   deploy/ci/check-release-build.sh --self-test
 # Prints ok or FAIL per check; runs every check, then exits non-zero on any
 # FAIL. --self-test builds the release binary and wrong ones, and fails unless
@@ -34,8 +36,9 @@ set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 
+# check BINARY [settings]: with "settings", no reproducibility check.
 check() {
-	local bin=$1 fails=0 info syms sections key val want work='' sum_bin sum_ref out
+	local bin=$1 mode=${2:-full} fails=0 info syms sections key val want work='' sum_bin sum_ref out
 	ok()   { printf 'ok   %s\n' "$*"; }
 	fail() { printf 'FAIL %s\n' "$*"; fails=$((fails + 1)); }
 
@@ -107,7 +110,9 @@ check() {
 	fi
 
 	# Reproducibility: the release command, run again, gives the same bytes.
-	if ! work=$(mktemp -d "${TMPDIR:-/tmp}/shelf-release-rebuild.XXXXXX"); then
+	if [[ $mode == settings ]]; then
+		:
+	elif ! work=$(mktemp -d "${TMPDIR:-/tmp}/shelf-release-rebuild.XXXXXX"); then
 		fail "reproducibility: mktemp failed"
 	elif ! out=$(env GOOS=linux GOARCH=amd64 "$repo/deploy/ci/build-release.sh" "$work/shelf" 2>&1); then
 		fail "reproducibility: build-release.sh failed: $out"
@@ -184,7 +189,8 @@ self_test() {
 }
 
 case ${1:-} in
-'') echo "usage: check-release-build.sh <binary> | --self-test" >&2; exit 2 ;;
+'') echo "usage: check-release-build.sh <binary> | --settings <binary> | --self-test" >&2; exit 2 ;;
 --self-test) self_test ;;
+--settings) check "${2:?--settings needs a binary}" settings ;;
 *) check "$1" ;;
 esac
