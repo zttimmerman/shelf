@@ -94,6 +94,9 @@ context:
 - 2026-12-25: every command in Verification passes, run on a committed copy of the tree, with `check-dev-stack.sh --local` as the only run of the stack. The Dockerfiles, `compose.yaml` and the script's Docker mode have not run; `docker-compose config` (v5.8.1) accepts `compose.yaml`. They first run in the `dev-stack` CI job.
 - `--local` uses 18443 as the app's public port, because 443 may need root. The files port stays 8443, so the port number that Shelf and the stand-in share is still tested.
 - The exclusion self-test also runs a small program that accepts every stand-in key, to show that X-5 and X-6 can fail. None of X-10's four builds makes them fail.
+- 2026-12-25: the first Docker run, in CI on the draft pull request (#16), found one bug: `COPY --chmod=0644 shelf.toml /config/shelf.toml` also gave the new `/config` directory 0644, so Shelf's user could not enter it. The mode is now set in the build stage, and the `dev-stack` job passes.
+- `check-dev-stack.sh` reports each failure as a GitHub annotation too, because the build session can read annotations but not job logs.
+- Security check (ticket note): the `release` job runs the exclusion script on the same `bin/shelf` that `build-release.sh` made in that job, and the `dev-stack` job runs it on the binary copied out of the stack.
 
 ## Plan Change Log
 
