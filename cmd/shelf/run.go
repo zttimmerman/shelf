@@ -15,6 +15,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/content"
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
+	"github.com/zttimmerman/shelf/internal/session"
 	"github.com/zttimmerman/shelf/internal/web"
 )
 
@@ -71,10 +72,20 @@ func run(ctx context.Context, log *slog.Logger, load loader, stateDir string, re
 		return errRefused
 	}
 
+	// Closed when run returns, after both listeners have stopped, so no entry
+	// is written without the lock.
+	auditLog := audit.Open(stateDir, log)
+	defer func() {
+		if err := auditLog.Close(); err != nil {
+			log.Warn("audit file not closed cleanly", "error", err.Error())
+		}
+	}()
+
 	appHandler, err := web.Handler(web.Options{
-		AppOrigin:   cfg.AppOrigin(),
-		FilesOrigin: cfg.FilesOrigin(),
-		ReadOnly:    cfg.ReadOnly,
+		Config:   cfg,
+		Sessions: session.NewStore(time.Now),
+		Audit:    auditLog.Write,
+		Log:      log,
 	})
 	if err != nil {
 		log.Error("route audit failed", "listener", "app", "error", err.Error())
@@ -85,15 +96,6 @@ func run(ctx context.Context, log *slog.Logger, load loader, stateDir string, re
 		log.Error("route audit failed", "listener", "files", "error", err.Error())
 		return errRefused
 	}
-
-	// Closed when run returns, after both listeners have stopped, so no entry
-	// is written without the lock.
-	auditLog := audit.Open(stateDir, log)
-	defer func() {
-		if err := auditLog.Close(); err != nil {
-			log.Warn("audit file not closed cleanly", "error", err.Error())
-		}
-	}()
 
 	appLn, err := listen(ctx, cfg.AppListenPort)
 	if err != nil {
@@ -108,8 +110,8 @@ func run(ctx context.Context, log *slog.Logger, load loader, stateDir string, re
 	}
 
 	servers := []*http.Server{
-		newServer(log, "app", appHandler),
-		newServer(log, "files", filesHandler),
+		newServer(log, "app", web.ErrorPage, appHandler),
+		newServer(log, "files", nil, filesHandler),
 	}
 	failed := make(chan error, len(servers))
 	for i, ln := range []net.Listener{appLn, filesLn} {
@@ -160,9 +162,9 @@ func listen(ctx context.Context, port int) (net.Listener, error) {
 	return lc.Listen(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 }
 
-func newServer(log *slog.Logger, name string, h http.Handler) *http.Server {
+func newServer(log *slog.Logger, name string, page reqlog.ErrorPage, h http.Handler) *http.Server {
 	return &http.Server{
-		Handler:           reqlog.Middleware(log, name, h),
+		Handler:           reqlog.Middleware(log, name, page, h),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,

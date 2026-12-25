@@ -30,29 +30,52 @@ func New(w io.Writer) *slog.Logger {
 	}))
 }
 
-type idKey struct{}
+// ErrorPage sends a listener's error page: the status and the request ID, and
+// nothing else about what went wrong. If it returns an error, it has sent
+// nothing.
+type ErrorPage func(w http.ResponseWriter, status int, requestID string) error
+
+type infoKey struct{}
+
+// info is what Middleware gives a request.
+type info struct {
+	id   string
+	page ErrorPage
+}
 
 // ID returns the request's ID, or "" outside Middleware.
 func ID(ctx context.Context) string {
-	id, _ := ctx.Value(idKey{}).(string)
-	return id
+	i, _ := ctx.Value(infoKey{}).(info)
+	return i.id
 }
 
-// Error answers with the status text and the request ID, and nothing else
+// Error answers with the listener's error page, or in plain text if it has
+// none. The answer holds the status text and the request ID, and nothing else
 // about what went wrong.
 func Error(w http.ResponseWriter, r *http.Request, status int) {
-	http.Error(w, http.StatusText(status)+"\nRequest ID: "+ID(r.Context()), status)
+	i, _ := r.Context().Value(infoKey{}).(info)
+	if i.page != nil {
+		// The handler may have set these for the body it meant to send.
+		for _, h := range []string{"Content-Length", "Content-Encoding", "Etag", "Last-Modified"} {
+			w.Header().Del(h)
+		}
+		if i.page(w, status, i.id) == nil {
+			return
+		}
+	}
+	http.Error(w, http.StatusText(status)+"\nRequest ID: "+i.id, status)
 }
 
 // Middleware gives each request an ID, logs one line when it finishes, and
 // turns a panic into a 500. The ID is always Shelf's own, never the client's.
-func Middleware(logger *slog.Logger, listener string, next http.Handler) http.Handler {
+// page is what Error sends on this listener; nil means plain text.
+func Middleware(logger *slog.Logger, listener string, page ErrorPage, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		id := rand.Text()
 		// ServeMux sets Pattern on the request it is given, so r must be the
 		// same request that next receives.
-		r = r.WithContext(context.WithValue(r.Context(), idKey{}, id))
+		r = r.WithContext(context.WithValue(r.Context(), infoKey{}, info{id, page}))
 		rec := &recorder{ResponseWriter: w}
 
 		defer func() {

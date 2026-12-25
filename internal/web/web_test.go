@@ -23,7 +23,7 @@ func parse(t *testing.T, extra string) *config.Config {
 }
 
 func TestRouteAudit(t *testing.T) {
-	g := Routes(Options{AppOrigin: "https://x"})
+	g := Routes(Options{Config: parse(t, "")})
 	for _, err := range g.Audit() {
 		t.Error(err)
 	}
@@ -32,39 +32,45 @@ func TestRouteAudit(t *testing.T) {
 	}
 }
 
-func TestAppRoutesAndHeaders(t *testing.T) {
+// TestHeadersOnEveryResponse wants the exact INV-06 CSP on every answer, errors
+// included.
+func TestHeadersOnEveryResponse(t *testing.T) {
 	for _, extra := range []string{"", "app_port = 9443\n"} {
-		c := parse(t, extra)
-		h, err := Handler(Options{AppOrigin: c.AppOrigin(), FilesOrigin: c.FilesOrigin()})
-		if err != nil {
-			t.Fatal(err)
-		}
+		e := newEnv(t, extra)
 		const csp = "default-src 'self'; script-src 'self'; style-src 'self'; " +
 			"img-src 'self' https://shelf.example.ts.net:8443; media-src 'self' https://shelf.example.ts.net:8443; " +
 			"object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-		for _, r := range []struct {
-			method, path string
-			status       int
+		for _, c := range []struct {
+			method, path, login string
+			status              int
+			allow               string
 		}{
-			{"GET", "/healthz", 200},
-			{"HEAD", "/healthz", 200},
-			{"GET", "/static/htmx.min.js", 200},
-			{"GET", "/static/none.js", 404},
-			{"GET", "/static/a/b.js", 404},
-			{"POST", "/healthz", 405},
-			{"GET", "/", 404},
-			{"GET", "//healthz", 404},
+			{"GET", "/healthz", "", 200, ""},
+			{"HEAD", "/healthz", "", 200, ""},
+			{"GET", "/static/htmx.min.js", "", 200, ""},
+			{"GET", "/", alice, 200, ""},
+			{"GET", "/browse/media", alice, 200, ""},
+			{"GET", "/browse/none", alice, 404, ""},
+			{"GET", "/", "", 403, ""},
+			{"GET", "/static/none.js", "", 404, ""},
+			{"GET", "/static/a/b.js", "", 404, ""},
+			{"GET", "/favicon.ico", alice, 404, ""},
+			{"GET", "//healthz", "", 404, ""},
+			{"POST", "/healthz", "", 405, "GET, HEAD"},
+			{"POST", "/", alice, 405, "GET, HEAD"},
 		} {
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequest(r.method, r.path, nil))
-			if rec.Code != r.status {
-				t.Errorf("%s %s: %d, want %d", r.method, r.path, rec.Code, r.status)
+			rec := e.do(request{method: c.method, path: c.path, login: c.login})
+			if rec.Code != c.status || rec.Header().Get("Allow") != c.allow {
+				t.Errorf("%s %s: %d, Allow %q; want %d, %q", c.method, c.path, rec.Code, rec.Header().Get("Allow"), c.status, c.allow)
 			}
 			if got := rec.Header().Values("Content-Security-Policy"); len(got) != 1 || got[0] != csp {
-				t.Errorf("%s %s: CSP %q", r.method, r.path, got)
+				t.Errorf("%s %s: CSP %q", c.method, c.path, got)
 			}
 			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-				t.Errorf("%s %s: X-Content-Type-Options %q", r.method, r.path, got)
+				t.Errorf("%s %s: X-Content-Type-Options %q", c.method, c.path, got)
+			}
+			if c.status >= 400 {
+				wantErrorPage(t, rec, c.status, e.lastID(t))
 			}
 		}
 	}

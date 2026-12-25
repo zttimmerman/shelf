@@ -155,7 +155,8 @@ type guarded struct{ http.Handler }
 // Handler returns the listener's handler, or an error if the audit fails.
 //
 // A path that is not canonical (//x, /a/../b, *) gets 404, never ServeMux's
-// redirect. On the files listener everything without a route is 404.
+// redirect. On the files listener everything without a route is the same fixed
+// 404. The app listener answers 404 and 405 with reqlog.Error.
 func (g *Registry) Handler() (http.Handler, error) {
 	if errs := g.Audit(); len(errs) > 0 {
 		return nil, errors.Join(errs...)
@@ -166,17 +167,50 @@ func (g *Registry) Handler() (http.Handler, error) {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !canonical(r.URL.EscapedPath()) || !canonical(r.URL.Path) {
-			http.NotFound(w, r)
+			g.unmatched(w, r, nil)
 			return
 		}
 		h, pattern := mux.Handler(r)
-		if _, ok := h.(guarded); !ok && (g.files || pattern != "") {
-			http.NotFound(w, r) // a redirect, or the files listener's 405
+		if _, ok := h.(guarded); !ok {
+			if pattern != "" {
+				h = nil // a redirect
+			}
+			g.unmatched(w, r, h)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	}), nil
 }
+
+// unmatched answers a request that no route takes: 404, or on the app listener
+// 405 if own, ServeMux's answer to the request, is one.
+func (g *Registry) unmatched(w http.ResponseWriter, r *http.Request, own http.Handler) {
+	if g.files {
+		http.NotFound(w, r)
+		return
+	}
+	status := http.StatusNotFound
+	if own != nil {
+		// Only ServeMux knows which methods the path allows.
+		c := capture{header: http.Header{}}
+		own.ServeHTTP(&c, r)
+		if c.status == http.StatusMethodNotAllowed {
+			status = c.status
+			w.Header()["Allow"] = c.header["Allow"]
+		}
+	}
+	reqlog.Error(w, r, status)
+}
+
+// capture keeps a response's status and headers, and drops its body.
+type capture struct {
+	header http.Header
+	status int
+}
+
+func (c *capture) Header() http.Header         { return c.header }
+func (c *capture) WriteHeader(status int)      { c.status = status }
+func (c *capture) Write(b []byte) (int, error) { return len(b), nil }
 
 // guard puts the route's checks in front of its handler.
 func (g *Registry) guard(r Route) http.Handler {

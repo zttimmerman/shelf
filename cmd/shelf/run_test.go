@@ -337,6 +337,88 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+// signInRequest is a GET / with headers as Tailscale Serve sends them.
+func signInRequest(login, cookie string) string {
+	s := "GET / HTTP/1.1\r\nHost: shelf.example.ts.net\r\nX-Forwarded-For: 100.64.0.1\r\nTailscale-User-Login: " + login + "\r\n"
+	if cookie != "" {
+		s += "Cookie: " + cookie + "\r\n"
+	}
+	return s + "\r\n"
+}
+
+// newCookie returns the name=value of the cookie a response sets, or "".
+func newCookie(h http.Header) string {
+	c, _, _ := strings.Cut(h.Get("Set-Cookie"), ";")
+	return c
+}
+
+// auditLines returns "sub result source_ip" for each audit line on stdout.
+func auditLines(t *testing.T, log string) []string {
+	t.Helper()
+	var out []string
+	for _, l := range logLines(t, log) {
+		if l["msg"] == "audit" {
+			out = append(out, fmt.Sprint(l["sub"], " ", l["result"], " ", l["source_ip"]))
+		}
+	}
+	return out
+}
+
+// TestSignInAcrossRestart signs in through the real listener, then restarts
+// Shelf: the old cookie gives a new session without a prompt.
+func TestSignInAcrossRestart(t *testing.T) {
+	const alice = "alice@example.com"
+	state, load := t.TempDir(), parsed(fmt.Sprintf(sample, t.TempDir()))
+	cookie := ""
+	for _, when := range []string{"first start", "restart"} {
+		r := startIn(t, load, state)
+		code, h, body := raw(t, r.app, signInRequest(alice, cookie))
+		next := newCookie(h)
+		if code != 200 || next == "" || next == cookie || !strings.Contains(body, `<a href="/browse/media">media</a>`) {
+			t.Fatalf("%s: %d, new cookie %v: %s", when, code, next != "" && next != cookie, body)
+		}
+		cookie = next
+		if code, h, _ := raw(t, r.app, signInRequest(alice, cookie)); code != 200 || newCookie(h) != "" {
+			t.Errorf("%s: the session did not go on: %d", when, code)
+		}
+		_ = r.stop()
+		if got := auditLines(t, r.log.String()); len(got) != 1 || got[0] != alice+" ok 100.64.0.1" {
+			t.Errorf("%s: audit lines %q", when, got)
+		}
+		if _, id, _ := strings.Cut(cookie, "="); id == "" || strings.Contains(r.log.String(), id) {
+			t.Errorf("%s: the session ID is in the log", when)
+		}
+		wantAuditStep(t, r.log.String(), "")
+	}
+}
+
+// TestUntrustedPeer sends a forged identity from a second loopback address,
+// which is not in trusted_proxies (INV-10, threat S1).
+func TestUntrustedPeer(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2)}, Timeout: 10 * time.Second}
+	c, err := d.Dial("tcp4", r.app.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := io.WriteString(c, signInRequest("alice@example.com", "")); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 403 || newCookie(resp.Header) != "" {
+		t.Errorf("forged identity: %d %v", resp.StatusCode, resp.Header)
+	}
+	_ = c.Close()
+	_ = r.stop()
+	if got := auditLines(t, r.log.String()); len(got) != 1 || got[0] != " refused 127.0.0.2" {
+		t.Errorf("audit lines %q", got)
+	}
+}
+
 func TestFilesPortIsAlways404(t *testing.T) {
 	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
 	for _, headers := range []string{
@@ -360,7 +442,7 @@ func TestFilesPortIsAlways404(t *testing.T) {
 }
 
 func TestServerLimits(t *testing.T) {
-	s := newServer(reqlog.New(io.Discard), "app", http.NotFoundHandler())
+	s := newServer(reqlog.New(io.Discard), "app", nil, http.NotFoundHandler())
 	if s.ReadHeaderTimeout <= 0 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 || s.MaxHeaderBytes <= 0 {
 		t.Errorf("a limit is not set: %+v", s)
 	}
