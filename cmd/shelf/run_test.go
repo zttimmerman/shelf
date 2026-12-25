@@ -1,0 +1,367 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zttimmerman/shelf/internal/config"
+	"github.com/zttimmerman/shelf/internal/reqlog"
+)
+
+// sample is the AD-3 config plus the required keys. %s is the folder's
+// directory.
+const sample = `
+host = "shelf.example.ts.net"
+auth_mode = "tailscale"
+trusted_proxies = ["127.0.0.1"]
+files_port = 8443
+
+[groups]
+admins = ["alice@example.com"]
+family = ["bob@example.com"]
+
+[[folder]]
+name = "media"
+path = "%s"
+
+[[rules]]
+group  = "admins"
+folder = "media"
+access = "modify"
+
+[[rules]]
+group  = "family"
+folder = "media"
+access = "view"
+`
+
+// syncBuffer is a log sink that two goroutines may use.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// parsed is a loader for toml. It moves the listeners to free ports, so tests
+// can run side by side.
+func parsed(toml string, warnings ...config.Problem) loader {
+	return func() (*config.Config, []config.Problem, error) {
+		c, err := config.Parse(strings.NewReader(toml))
+		if err != nil {
+			return nil, nil, err
+		}
+		c.AppListenPort, c.FilesListenPort = 0, 0
+		return c, warnings, nil
+	}
+}
+
+type running struct {
+	app, files net.Addr
+	log        *syncBuffer
+	stop       func() error // stops Shelf and returns run's error
+}
+
+func start(t *testing.T, load loader) *running {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &running{log: &syncBuffer{}}
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- run(ctx, reqlog.New(r.log), load, func(app, files net.Addr) {
+			r.app, r.files = app, files
+			close(ready)
+		})
+	}()
+	r.stop = sync.OnceValue(func() error {
+		cancel()
+		return <-done
+	})
+	select {
+	case <-ready:
+	case err := <-done:
+		cancel()
+		t.Fatalf("did not start: %v\n%s", err, r.log)
+	}
+	t.Cleanup(func() { _ = r.stop() })
+	return r
+}
+
+func logLines(t *testing.T, log string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for l := range strings.Lines(log) {
+		m := map[string]any{}
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("not a JSON line: %q", l)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// raw sends text on a new connection and returns the parsed response.
+func raw(t *testing.T, addr net.Addr, text string) (int, http.Header, string) {
+	t.Helper()
+	c, err := net.Dial("tcp", addr.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(c, text); err != nil {
+		t.Fatal(err)
+	}
+	method, _, _ := strings.Cut(text, " ")
+	resp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: method})
+	if err != nil {
+		t.Fatalf("%q: %v", text, err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("%q: %v", text, err)
+	}
+	return resp.StatusCode, resp.Header, string(body)
+}
+
+func TestStartsFast(t *testing.T) {
+	begin := time.Now()
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	for _, a := range []net.Addr{r.app, r.files} {
+		c, err := net.Dial("tcp", a.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close()
+	}
+	if d := time.Since(begin); d > 2*time.Second {
+		t.Errorf("listeners ready after %s, want 2 s at most", d)
+	}
+	for _, a := range []net.Addr{r.app, r.files} {
+		ip, err := netip.ParseAddrPort(a.String())
+		if err != nil || !ip.Addr().IsLoopback() {
+			t.Errorf("listening on %s, want loopback only", a)
+		}
+	}
+	if err := r.stop(); err != nil {
+		t.Errorf("stop: %v", err)
+	}
+	if _, err := net.Dial("tcp", r.app.String()); err == nil {
+		t.Error("the app listener is still open after stopping")
+	}
+}
+
+// TestRefusesBadConfig checks each bad config of story 1.5 through run: an
+// error, one ERROR line naming the key, and no listener.
+func TestRefusesBadConfig(t *testing.T) {
+	good := fmt.Sprintf(sample, t.TempDir())
+	edit := func(old, repl string) string {
+		if !strings.Contains(good, old) {
+			t.Fatalf("sample lacks %q", old)
+		}
+		return strings.Replace(good, old, repl, 1)
+	}
+	for _, c := range []struct{ name, toml, key string }{
+		{"unknown key", "read_onyl = true\n" + good, "read_onyl"},
+		{"unknown nested key", edit("path =", "paht ="), "folder.paht"},
+		{"no host", edit("host = \"shelf.example.ts.net\"\n", ""), "host"},
+		{"no files port", edit("files_port = 8443\n", ""), "files_port"},
+		{"undefined group", edit(`group  = "admins"`, `group = "nobody"`), "rules.group"},
+		{"undefined folder", edit(`folder = "media"`, `folder = "nothing"`), "rules.folder"},
+		{"bad access", edit(`"view"`, `"read"`), "rules.access"},
+		{"no auth mode", edit("auth_mode = \"tailscale\"\n", ""), "auth_mode"},
+		{"empty trusted proxies", edit(`["127.0.0.1"]`, "[]"), "trusted_proxies"},
+		{"proxy not loopback", edit("127.0.0.1", "10.0.0.5"), "trusted_proxies"},
+		{"same listener ports", "app_listen_port = 8443\n" + good, "app_listen_port"},
+		{"app port equals files port", "app_port = 8443\n" + good, "app_port"},
+		{"bad app port", "app_port = 0\n" + good, "app_port"},
+		{"missing folder directory", fmt.Sprintf(sample, t.TempDir()+"/missing"), "folder.path"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var log syncBuffer
+			err := run(t.Context(), reqlog.New(&log), parsed(c.toml), func(net.Addr, net.Addr) {
+				t.Error("listeners opened")
+			})
+			if !errors.Is(err, errRefused) {
+				t.Errorf("run returned %v, want errRefused", err)
+			}
+			l := logLines(t, log.String())
+			if len(l) != 1 || l[0]["level"] != "ERROR" || l[0]["key"] != c.key {
+				t.Errorf("want one ERROR line for key %s, got %s", c.key, &log)
+			}
+			if strings.HasPrefix(c.name, "unknown") && (l[0]["line"] == nil || l[0]["column"] == nil) {
+				t.Errorf("no line and column: %s", &log)
+			}
+		})
+	}
+}
+
+func TestOwnConfigWarnsThenStarts(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir()), config.Problem{Message: "owned by Shelf"}))
+	_ = r.stop()
+	warns := 0
+	for _, l := range logLines(t, r.log.String()) {
+		if l["level"] == "WARN" {
+			warns++
+		}
+	}
+	if warns != 1 {
+		t.Errorf("%d WARN lines, want 1: %s", warns, r.log)
+	}
+}
+
+func TestPortTaken(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	load := func() (*config.Config, []config.Problem, error) {
+		c, w, err := parsed(fmt.Sprintf(sample, t.TempDir()))()
+		c.FilesListenPort = ln.Addr().(*net.TCPAddr).Port
+		return c, w, err
+	}
+	var log syncBuffer
+	if err := run(t.Context(), reqlog.New(&log), load, nil); !errors.Is(err, errRefused) {
+		t.Errorf("run returned %v, want errRefused: %s", err, &log)
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	code, h, body := raw(t, r.app, "GET /healthz HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: alice@example.com\r\n\r\n")
+	if code != 200 || body != "ok\n" {
+		t.Errorf("healthz: %d %q", code, body)
+	}
+	if len(h.Values("Set-Cookie")) != 0 || !strings.Contains(h.Get("Content-Security-Policy"), "https://shelf.example.ts.net:8443") {
+		t.Errorf("healthz headers: %v", h)
+	}
+}
+
+func TestFilesPortIsAlways404(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	for _, headers := range []string{
+		"Host: x\r\n",
+		"Host: shelf.example.ts.net\r\n",
+		"Host: shelf.example.ts.net\r\nCookie: __Host-session=abc\r\nTailscale-User-Login: alice@example.com\r\n",
+	} {
+		for _, method := range []string{"GET", "HEAD", "POST", "OPTIONS", "PUT", "DELETE", "BREW"} {
+			for _, path := range []string{"/", "/healthz", "/static/htmx.min.js", "/f/x", "//x", "/a/../b", "/a/%2e%2e/b", "/x/", "*", "http://x/healthz"} {
+				code, h, body := raw(t, r.files, method+" "+path+" HTTP/1.1\r\n"+headers+"Content-Length: 0\r\n\r\n")
+				want := "404 page not found\n"
+				if method == "HEAD" {
+					want = ""
+				}
+				if code != 404 || body != want || h.Get("Location") != "" || len(h.Values("Set-Cookie")) != 0 {
+					t.Errorf("%s %s: %d %q %v", method, path, code, body, h)
+				}
+			}
+		}
+	}
+}
+
+func TestServerLimits(t *testing.T) {
+	s := newServer(reqlog.New(io.Discard), "app", http.NotFoundHandler())
+	if s.ReadHeaderTimeout <= 0 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 || s.MaxHeaderBytes <= 0 {
+		t.Errorf("a limit is not set: %+v", s)
+	}
+}
+
+// TestSlowHeaders sends a header byte each second and wants the connection
+// closed at the read-header timeout on both listeners.
+func TestSlowHeaders(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	var wg sync.WaitGroup
+	for name, addr := range map[string]net.Addr{"app": r.app, "files": r.files} {
+		wg.Go(func() {
+			c, err := net.Dial("tcp", addr.String())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = c.Close() }()
+			begin := time.Now()
+			closed := make(chan error, 1)
+			go func() {
+				_ = c.SetReadDeadline(begin.Add(3 * readHeaderTimeout))
+				_, err := io.Copy(io.Discard, c)
+				closed <- err
+			}()
+			tick := time.NewTicker(time.Second)
+			defer tick.Stop()
+			text := "GET /healthz HTTP/1.1\r\nHost: shelf.example.ts.net\r\n"
+			for i := 0; ; i++ {
+				select {
+				case err := <-closed:
+					var ne net.Error
+					if errors.As(err, &ne) && ne.Timeout() {
+						t.Errorf("%s: still open after %s", name, time.Since(begin))
+					}
+					if d := time.Since(begin); d < readHeaderTimeout-time.Second || d > readHeaderTimeout+3*time.Second {
+						t.Errorf("%s: closed after %s, want about %s", name, d, readHeaderTimeout)
+					}
+					return
+				case <-tick.C:
+					_, _ = c.Write([]byte{text[i%len(text)]}) // fails once the server closes
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// TestLogsHoldNoSecrets sends secrets everywhere a request can carry them, to
+// both listeners, and wants none in the log (INV-14, I4).
+func TestLogsHoldNoSecrets(t *testing.T) {
+	const secret = "s3cr3t-m4rker"
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	headers := "Host: " + secret + "\r\nCookie: __Host-session=" + secret + "\r\nX-CSRF-Token: " + secret +
+		"\r\nTailscale-User-Login: " + secret + "\r\nX-Request-Id: " + secret + "\r\nReferer: https://x/" + secret + "\r\n"
+	n := 0
+	for _, addr := range []net.Addr{r.app, r.files} {
+		for _, line := range []string{"GET /healthz?t=" + secret, "GET /static/" + secret, "GET /f/" + secret, "POST /" + secret, "GET //" + secret, secret + " /healthz"} {
+			raw(t, addr, line+" HTTP/1.1\r\n"+headers+"Content-Length: "+fmt.Sprint(len(secret))+"\r\n\r\n"+secret)
+			n++
+		}
+		// A malformed request, which net/http refuses itself.
+		raw(t, addr, "GET /"+secret+" HTTP/1.1\r\n"+secret+"\r\n\r\n")
+	}
+	_ = r.stop() // every request line is written by now
+	if strings.Contains(r.log.String(), secret) {
+		t.Errorf("the log holds a secret:\n%s", r.log)
+	}
+	requests := 0
+	for _, l := range logLines(t, r.log.String()) {
+		if l["msg"] == "request" {
+			requests++
+			if l["request_id"] == "" || l["route"] == nil || l["status"] == nil || l["duration_ms"] == nil {
+				t.Errorf("incomplete request line: %v", l)
+			}
+		}
+	}
+	if requests != n {
+		t.Errorf("%d request lines for %d requests", requests, n)
+	}
+}

@@ -1,0 +1,90 @@
+# Config file
+
+Shelf reads one TOML file, `/config/shelf.toml` (`-config` names another). It refuses to start on anything it does not understand or that is unsafe, before it opens a port. It then logs one `ERROR` line per problem, with the key, and with the line and column for an unknown key, a wrong type or a syntax error. Log lines never quote the file's values.
+
+This page is the contract for the keys. `internal/config` implements it.
+
+## Sample
+
+```toml
+host            = "shelf.example.ts.net"
+auth_mode       = "tailscale"
+trusted_proxies = ["127.0.0.1"]
+files_port      = 8443
+
+[groups]
+admins = ["alice@example.com"]
+
+[[folder]]
+name = "media"
+path = "/data/media"
+
+[[rules]]
+group  = "admins"
+folder = "media"
+access = "modify"
+```
+
+With two groups and every optional key at its default:
+
+```toml
+host              = "shelf.example.ts.net"
+auth_mode         = "tailscale"
+trusted_proxies   = ["127.0.0.1"]
+files_port        = 8443
+app_port          = 443
+app_listen_port   = 8080
+files_listen_port = 8443
+read_only         = false
+
+[groups]
+admins = ["alice@example.com"]
+family = ["bob@example.com"]
+
+[[folder]]
+name = "media"
+path = "/data/media"
+
+[[rules]]
+group  = "admins"
+folder = "media"
+access = "modify"
+
+[[rules]]
+group  = "family"
+folder = "media"
+access = "view"
+```
+
+## Keys
+
+Keys are lower case, exactly as written here. Any other key, or the same key in other case, stops Shelf.
+
+| Key | Required | Value |
+|---|---|---|
+| `host` | yes | The name browsers use, such as the Tailscale name. A lower-case DNS name: no scheme, port, path or IP address |
+| `auth_mode` | yes | `"tailscale"`, the only mode in v1 |
+| `trusted_proxies` | yes | The addresses Tailscale Serve connects from. At least one; loopback IP addresses only (`127.0.0.1`, `::1`), no names or ranges |
+| `files_port` | yes | The public port of the files origin. There is no default; use 8443 unless it is taken |
+| `app_port` | no, 443 | The public port of the app origin. Must differ from `files_port` |
+| `app_listen_port` | no, 8080 | The port Shelf's app listener opens on `127.0.0.1` |
+| `files_listen_port` | no, 8443 | The port Shelf's files listener opens on `127.0.0.1`. Must differ from `app_listen_port` |
+| `read_only` | no, `false` | `true` removes every route that changes files, whatever the rules allow |
+| `[groups]` | no | Group name to a list of Tailscale logins. Names and logins may not be empty, or have control characters or spaces around them |
+| `[[folder]]` | no | `name`: unique, and used in web addresses: not empty, `.` or `..`, with no `/`, `\`, control characters or spaces around it. `path`: an absolute path to a directory that exists, with no trailing slash, `.`, `..` or double slash. It may not contain, be or sit inside the config file's directory (so not `/` or `/config`); do not link to it either, because Shelf compares the paths as written |
+| `[[rules]]` | no | `group` and `folder`: names defined above. `access`: `"view"` or `"modify"` |
+
+An account's access is the union of the rules for its groups. No rule means no access.
+
+Ports are whole numbers from 1 to 65535. The public ports are the ones browsers see, on Tailscale Serve. The listen ports are the ones Serve forwards to.
+
+### Origins
+
+- **App origin:** `https://<host>:<app_port>`, without the port when it is 443. Changes are accepted only from this origin (INV-07).
+- **Files origin:** `https://<host>:<files_port>`, also without the port when it is 443. App pages may load images and media from it (INV-06). `app_port` never affects it.
+
+## The file itself
+
+- It must be a regular file that its group and others cannot write. If they can, Shelf refuses to start and logs the `chmod` to run.
+- It should belong to a user other than the one Shelf runs as, for example root with mode 0644. If Shelf's own user owns it, Shelf logs one warning and starts. Shelf should not run as root.
+- It holds no secrets in v1.

@@ -81,3 +81,4 @@ Verify: on the author's server, a 1,000-file folder lists within 2 s by the requ
 - High risk: one check beyond the criteria — a security review of `fsroot` and the attack corpus against the filebrowser traversal and symlink advisory classes in the brief.
 - No UX design: the listing is a plain, server-rendered table that works on a phone (epic Decision, 2026-12-22).
 - From 1.3 (2026-12-23): build the narrower Landlock rules from the Landlock ADR: shelf.toml read-only (file rule: file rights only, else EINVAL), Shelf state dir read-write, no rule for Tailscale state.
+- From story 5: config.Load refuses a folder path that overlaps the config file's directory, but compares paths as written. A symlinked folder path can still reach /config; check the opened root when fsroot is built.
