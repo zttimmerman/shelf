@@ -8,7 +8,7 @@ Every pull request runs `.github/workflows/ci.yml`. Its six gate jobs enforce th
 | `lint` | `golangci-lint config verify` and `golangci-lint run`, both with `-c .golangci.yml` |
 | `lint-gates` | `deploy/ci/check-lint-gates.sh` (below) |
 | `vuln` | `govulncheck ./...` |
-| `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)). Then `deploy/ci/check-release-exclusion.sh` on the same binary and `--self-test` (below) |
+| `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)). Then `deploy/ci/check-release-exclusion.sh` on the same binary and `--self-test`, and `deploy/ci/check-audit-lock.sh` on it (below) |
 | `dev-stack` | `deploy/ci/check-dev-stack.sh`: the [development stack](dev-stack.md) in Docker (below) |
 
 `test`, `lint` and `vuln` also run in the development identity stand-in's own module, `deploy/dev/standin`: `go mod tidy -diff`, `go vet`, `go test`, `golangci-lint` with the same `.golangci.yml`, and `govulncheck`.
@@ -57,9 +57,16 @@ It runs every check, prints `FAIL` for a check that cannot run, and exits non-ze
 
 A new Shelf flag must be added to `want_flags` in the script.
 
+## `deploy/ci/check-audit-lock.sh`
+
+It checks the lock on the audit folder ([audit.md](audit.md)) between processes, which a Go test cannot start (INV-02):
+
+- Two release-built Shelf processes share a state directory. The second must start, log exactly one `ERROR` line, for the step `lock`, and leave the audit folder unchanged. After both stop, a third must start with no error.
+- `flock(1)` holds the lock while `TestLockHeldByAnotherProcess` in `internal/state` writes entries. They must reach stdout only. After the test tells it to let go, the next entry must reach the file. Elsewhere `go test` skips this test, so the script fails unless it ran.
+
 ## `deploy/ci/check-dev-stack.sh`
 
-With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack.
+With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack.
 
 `--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
 

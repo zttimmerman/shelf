@@ -4,6 +4,8 @@
 #   - https://localhost/healthz answers 200 through the stand-in, and the files
 #     port 404 (it has no routes yet);
 #   - the stand-in prints its marker;
+#   - Shelf logs no ERROR line and has made its live audit file, so it can write
+#     its state directory (E01-REQ-51);
 #   - a client on another address gets "connection refused" from Shelf's app
 #     listener, even with a forged identity header, while the public ports
 #     answer it, by design.
@@ -103,6 +105,18 @@ want_marker() {
 	fi
 }
 
+# want_no_errors LOG: Shelf's log.
+want_no_errors() {
+	local errors
+	if ! grep -qF '"msg":"shelf ready"' <<<"$1"; then
+		fail "Shelf's log lacks its ready line, so it proves nothing: $1"
+	elif errors=$(grep -F '"level":"ERROR"' <<<"$1"); then
+		fail "Shelf logged an error: $errors"
+	else
+		ok "Shelf logs no error"
+	fi
+}
+
 with_docker() {
 	local cid ports image network out
 	if ! docker compose version >/dev/null 2>&1; then
@@ -123,7 +137,14 @@ with_docker() {
 	want_status "files port, https://localhost:8443/" 404 curl "${curl_args[@]}" https://localhost:8443/
 	want_marker "$("${compose[@]}" logs --no-color standin 2>&1)"
 
+	want_no_errors "$("${compose[@]}" logs --no-color shelf 2>&1)"
+
 	cid=$("${compose[@]}" ps -q shelf)
+	if out=$(docker cp "$cid:/config/state/audit/audit.jsonl" "$work/audit.jsonl" 2>&1) && [[ -f $work/audit.jsonl ]]; then
+		ok "the live audit file is in Shelf's state directory"
+	else
+		fail "no live audit file in Shelf's state directory: $out"
+	fi
 	ports=$(docker port "$cid" | LC_ALL=C sort)
 	if [[ $ports == $'443/tcp -> 127.0.0.1:443\n8443/tcp -> 127.0.0.1:8443' ]]; then
 		ok "the host ports are bound to 127.0.0.1 only"
@@ -172,7 +193,7 @@ locally() {
 	# The dev config, with this checkout's sample folders. The app's public port
 	# is a high one, as 443 may need root; the files port stays 8443, the number
 	# Shelf's own files listener has on 127.0.0.1.
-	mkdir "$work/config"
+	mkdir -p "$work/config/state"
 	{
 		echo "app_port = $port"
 		sed "s|\"/data/|\"$repo/deploy/dev/sample/|" "$repo/deploy/dev/shelf.toml"
@@ -200,6 +221,12 @@ locally() {
 	want_status "app port, https://localhost:$port/healthz" 200 "${own[@]}" "https://localhost:$port/healthz"
 	want_status "files port, https://localhost:8443/" 404 "${own[@]}" https://localhost:8443/
 	want_marker "$(cat "$work/standin.log")"
+	want_no_errors "$(cat "$work/shelf.log")"
+	if [[ -f $work/config/state/audit/audit.jsonl ]]; then
+		ok "the live audit file is in Shelf's state directory"
+	else
+		fail "no live audit file in Shelf's state directory"
+	fi
 	want_status "Shelf's app listener on 127.0.0.1 (control)" 200 curl "${curl_args[@]}" http://127.0.0.1:8080/healthz
 	want_refused "Shelf's app listener on $addr, forged login" curl "${curl_args[@]}" "http://$addr:8080/healthz"
 }

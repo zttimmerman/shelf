@@ -21,6 +21,10 @@ services:
       # The stand-in is not root, and listens on 443.
       net.ipv4.ip_unprivileged_port_start: "0"
     read_only: true
+    volumes:
+      # The one place Shelf writes: the audit log. The image gives it to
+      # Shelf's user.
+      - state:/config/state
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
@@ -46,3 +50,6 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+
+volumes:
+  state:

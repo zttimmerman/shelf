@@ -11,12 +11,14 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/zttimmerman/shelf/internal/config"
+	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 )
 
@@ -86,11 +88,17 @@ type running struct {
 
 func start(t *testing.T, load loader) *running {
 	t.Helper()
+	return startIn(t, load, t.TempDir())
+}
+
+// startIn starts Shelf on the given state directory.
+func startIn(t *testing.T, load loader, state string) *running {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{log: &syncBuffer{}}
 	ready, done := make(chan struct{}), make(chan error, 1)
 	go func() {
-		done <- run(ctx, reqlog.New(r.log), load, func(app, files net.Addr) {
+		done <- run(ctx, reqlog.New(r.log), load, state, func(app, files net.Addr) {
 			r.app, r.files = app, files
 			close(ready)
 		})
@@ -201,9 +209,13 @@ func TestRefusesBadConfig(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var log syncBuffer
-			err := run(t.Context(), reqlog.New(&log), parsed(c.toml), func(net.Addr, net.Addr) {
+			state := t.TempDir()
+			err := run(t.Context(), reqlog.New(&log), parsed(c.toml), state, func(net.Addr, net.Addr) {
 				t.Error("listeners opened")
 			})
+			if fsroot.Check(filepath.Join(state, "audit")) == nil {
+				t.Error("a refused start made the audit folder")
+			}
 			if !errors.Is(err, errRefused) {
 				t.Errorf("run returned %v, want errRefused", err)
 			}
@@ -232,6 +244,71 @@ func TestOwnConfigWarnsThenStarts(t *testing.T) {
 	}
 }
 
+func TestStateDir(t *testing.T) {
+	for path, want := range map[string]string{
+		"/config/shelf.toml": "/config/state",
+		"/x/a.toml":          "/x/state",
+	} {
+		if got := stateDir(path); got != want {
+			t.Errorf("-config %s: state directory %s, want %s", path, got, want)
+		}
+	}
+}
+
+// wantAuditStep checks that the log's only ERROR line is about the audit file
+// and names step, or that there is none if step is empty.
+func wantAuditStep(t *testing.T, log, step string) {
+	t.Helper()
+	var got []string
+	for _, l := range logLines(t, log) {
+		if l["level"] == "ERROR" {
+			got = append(got, fmt.Sprint(l["step"]))
+		}
+	}
+	if strings.Join(got, ",") != step {
+		t.Errorf("ERROR lines for steps %q, want %q:\n%s", got, step, log)
+	}
+}
+
+func TestStartOpensAuditFolder(t *testing.T) {
+	state := t.TempDir()
+	r := startIn(t, parsed(fmt.Sprintf(sample, t.TempDir())), state)
+	if err := fsroot.Check(filepath.Join(state, "audit")); err != nil {
+		t.Errorf("audit folder: %v", err)
+	}
+	_ = r.stop()
+	wantAuditStep(t, r.log.String(), "")
+}
+
+func TestStartsWithoutStateDir(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	r := startIn(t, parsed(fmt.Sprintf(sample, t.TempDir())), state)
+	if code, _, _ := raw(t, r.app, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"); code != 200 {
+		t.Errorf("healthz: %d", code)
+	}
+	_ = r.stop()
+	wantAuditStep(t, r.log.String(), "dir")
+	if fsroot.Check(state) == nil {
+		t.Error("Shelf made the state directory")
+	}
+}
+
+// TestSecondShelfOnOneStateDir also checks that the lock ends with the Shelf
+// that holds it.
+func TestSecondShelfOnOneStateDir(t *testing.T) {
+	state, load := t.TempDir(), parsed(fmt.Sprintf(sample, t.TempDir()))
+	first := startIn(t, load, state)
+	second := startIn(t, load, state)
+	_ = second.stop()
+	wantAuditStep(t, second.log.String(), "lock")
+	_ = first.stop()
+	wantAuditStep(t, first.log.String(), "")
+
+	third := startIn(t, load, state)
+	_ = third.stop()
+	wantAuditStep(t, third.log.String(), "")
+}
+
 func TestPortTaken(t *testing.T) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -244,7 +321,7 @@ func TestPortTaken(t *testing.T) {
 		return c, w, err
 	}
 	var log syncBuffer
-	if err := run(t.Context(), reqlog.New(&log), load, nil); !errors.Is(err, errRefused) {
+	if err := run(t.Context(), reqlog.New(&log), load, t.TempDir(), nil); !errors.Is(err, errRefused) {
 		t.Errorf("run returned %v, want errRefused: %s", err, &log)
 	}
 }

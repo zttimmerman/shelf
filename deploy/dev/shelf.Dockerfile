@@ -14,11 +14,14 @@ RUN deploy/ci/build-release.sh /out/shelf
 # /config directory 0644, which Shelf's user cannot enter.
 COPY --from=dev shelf.toml /out/config/shelf.toml
 RUN chmod 0755 /out/config && chmod 0644 /out/config/shelf.toml
+RUN mkdir /out/state
 
 FROM scratch
 COPY --from=build /out/shelf /shelf
 # Owned by root, so Shelf cannot rewrite them.
 COPY --from=build /out/config/ /config/
 COPY --from=dev --chmod=0755 sample/ /data/
+# Shelf's own files. Docker gives a new volume mounted here this owner.
+COPY --from=build --chown=65532:65532 /out/state/ /config/state/
 USER 65532:65532
 ENTRYPOINT ["/shelf"]
