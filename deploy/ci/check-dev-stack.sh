@@ -28,7 +28,17 @@ marker=SHELF-DEV-IDENTITY-STAND-IN-NOT-FOR-PRODUCTION
 
 fails=0
 ok()   { printf 'ok   %s\n' "$*"; }
-fail() { printf 'FAIL %s\n' "$*"; fails=$((fails + 1)); }
+# In GitHub Actions a failure is also an annotation, which can be read without
+# access to the job's log.
+fail() {
+	local msg=$*
+	printf 'FAIL %s\n' "$msg"
+	fails=$((fails + 1))
+	if [[ ${GITHUB_ACTIONS-} == true ]]; then
+		msg=${msg//%/%25} msg=${msg//$'\r'/%0D} msg=${msg//$'\n'/%0A}
+		printf '::error::%s\n' "$msg"
+	fi
+}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/shelf-dev-stack.XXXXXX") || { echo "FAIL mktemp"; exit 1; }
 pids=()
@@ -94,21 +104,18 @@ want_marker() {
 }
 
 with_docker() {
-	local cid ports image network
+	local cid ports image network out
 	if ! docker compose version >/dev/null 2>&1; then
 		fail "docker compose is not available; --local needs no Docker"
 		return
 	fi
 	compose=(docker compose -p shelf-dev-check -f "$repo/deploy/dev/compose.yaml")
-	if ! "${compose[@]}" up --build --detach; then
-		fail "docker compose up failed"
-		"${compose[@]}" logs
+	if ! "${compose[@]}" up --build --detach 2>&1 | tee "$work/up.log"; then
+		fail "docker compose up failed:"$'\n'"$(tail -n 25 "$work/up.log")"$'\n'"$("${compose[@]}" logs --no-color 2>&1 | tail -n 25)"
 		return
 	fi
 	if ! wait_ready curl "${curl_args[@]}" https://localhost/healthz; then
-		fail "https://localhost/healthz never answered 200"
-		"${compose[@]}" ps --all
-		"${compose[@]}" logs
+		fail "https://localhost/healthz never answered 200:"$'\n'"$("${compose[@]}" ps --all 2>&1)"$'\n'"$("${compose[@]}" logs --no-color 2>&1 | tail -n 25)"
 		return
 	fi
 
@@ -138,10 +145,12 @@ with_docker() {
 
 	if ! docker cp "$cid:/shelf" "$work/shelf"; then
 		fail "cannot copy the Shelf binary out of the stack"
-	elif "$repo/deploy/ci/check-release-exclusion.sh" "$work/shelf"; then
+	elif out=$("$repo/deploy/ci/check-release-exclusion.sh" "$work/shelf" 2>&1); then
+		printf '%s\n' "$out"
 		ok "check-release-exclusion.sh passes on the stack's Shelf binary"
 	else
-		fail "check-release-exclusion.sh fails on the stack's Shelf binary"
+		printf '%s\n' "$out"
+		fail "check-release-exclusion.sh fails on the stack's Shelf binary:"$'\n'"$(grep '^FAIL' <<<"$out")"
 	fi
 }
 
