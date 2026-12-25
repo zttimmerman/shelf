@@ -1,0 +1,10 @@
+// lint-gate: target=internal/config/sub/fixture.go expect=depguard match=E01-REQ-44: only internal/config may import go-toml
+// E01-REQ-44: a subpackage of internal/config may not import go-toml.
+package sub
+
+import "github.com/pelletier/go-toml/v2"
+
+// Decode is exported so the unused linter does not fire.
+func Decode(v any) error {
+	return toml.NewDecoder(nil).Decode(v)
+}

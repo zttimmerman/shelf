@@ -1,0 +1,4 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=//go:generate is not allowed
+package web
+
+//go:generate sh -c "echo generated"

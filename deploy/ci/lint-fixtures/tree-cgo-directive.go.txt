@@ -1,0 +1,4 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=//go:cgo_ directives are not allowed
+package web
+
+//go:cgo_import_dynamic libc_execve execve "libc.so.6"

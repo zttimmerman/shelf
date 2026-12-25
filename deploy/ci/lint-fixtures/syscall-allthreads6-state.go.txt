@@ -1,0 +1,11 @@
+// lint-gate: target=internal/state/fixture.go expect=forbidigo match=INV-02 exec: no process execution or raw syscalls
+// INV-02: syscall.AllThreadsSyscall6 fails even inside internal/state.
+package state
+
+import "syscall"
+
+// Execve is exported so the unused linter does not fire.
+func Execve() syscall.Errno {
+	_, _, errno := syscall.AllThreadsSyscall6(syscall.SYS_EXECVE, 0, 0, 0, 0, 0, 0)
+	return errno
+}

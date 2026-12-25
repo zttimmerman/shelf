@@ -1,12 +1,19 @@
 # Shelf's lint gates. Every rule here enforces a security invariant in
 # docs/security-invariants.md; deploy/ci/check-lint-gates.sh proves each one
 # fails on a fixture. Do not weaken, exclude or suppress a rule without an ADR.
+# The script pins this whole file by SHA-256: a change must update that hash
+# and needs the author's review (docs/ci-gates.md).
 version: "2"
 
 run:
   tests: true
   # No build tags: lint sees exactly the files the release build compiles.
+  # deploy/ci/check-lint-gates.sh fails on any //go:build line or foreign
+  # GOOS/GOARCH file suffix, so lint sees every file there is.
   modules-download-mode: readonly
+  # Issue and exclusion paths are relative to the go.mod directory, so the
+  # anchored exclusion paths below mean the same thing wherever lint runs.
+  relative-path-mode: gomod
 
 issues:
   # Never hide issues by count.
@@ -39,21 +46,35 @@ linters:
             - github.com/pelletier/go-toml/v2
         # INV-02: no process execution. A separate lax rule, so the ban does
         # not depend on allow/deny precedence inside the strict rule.
+        # INV-02: no process execution. A separate lax rule, so the ban does
+        # not depend on allow/deny precedence inside the strict rule.
         no-exec:
           list-mode: lax
           files:
             - $all
           deny:
             - pkg: os/exec
-              desc: "INV-02: no process execution"
+              desc: "INV-02: no os/exec"
             - pkg: plugin
               desc: "INV-02: no plugin loading"
-        # E01-REQ-44: only internal/config imports the TOML parser.
+            - pkg: net/http/cgi
+              desc: "INV-02: net/http/cgi starts processes"
+            - pkg: go/build
+              desc: "INV-02: go/build runs the go command"
+            - pkg: go/importer
+              desc: "INV-02: go/importer runs the go command"
+            # unsafe plus //go:linkname gives any function a local name that
+            # no forbidigo pattern matches. Story 8 (Landlock) adds its
+            # package to a reviewed exception.
+            - pkg: unsafe
+              desc: "INV-02: no unsafe, it reaches any function through go:linkname"
+        # E01-REQ-44: only internal/config imports the TOML parser. The rule
+        # covers every file; the anchored exclusion in linters.exclusions lets
+        # internal/config itself (no subpackages) import it.
         toml-config-only:
           list-mode: lax
           files:
             - $all
-            - "!**/internal/config/**"
           deny:
             - pkg: github.com/pelletier/go-toml/v2
               desc: "E01-REQ-44: only internal/config may import go-toml"
@@ -62,28 +83,46 @@ linters:
       # Match on resolved packages, so an import alias cannot dodge a ban.
       analyze-types: true
       exclude-godoc-examples: false
+      # Every msg is unique and none contains another, and each one is the
+      # match= of a fixture in deploy/ci/lint-fixtures (the script checks both).
       forbid:
         # INV-01 fs: excluded only in internal/fsroot, internal/config and
         # internal/state (see linters.exclusions.rules).
-        - pattern: '^os\.(Open|OpenFile|Create|ReadFile|WriteFile|Remove|RemoveAll|Rename|Mkdir|MkdirAll|MkdirTemp|CreateTemp|Stat|Lstat|ReadDir|Chmod|Chown|Lchown|Chtimes|Symlink|Link|Readlink|Truncate|DirFS|OpenRoot|OpenInRoot)$'
+        - pattern: '^os\.(Open|OpenFile|Create|ReadFile|WriteFile|Remove|RemoveAll|Rename|Mkdir|MkdirAll|MkdirTemp|CreateTemp|Stat|Lstat|ReadDir|Chmod|Chown|Lchown|Chtimes|Symlink|Link|Readlink|Truncate|DirFS|OpenRoot|OpenInRoot|CopyFS|Chdir|NewFile)$'
           pkg: '^os$'
-          msg: "INV-01 fs: use internal/fsroot"
-        - pattern: '^filepath\.Walk(Dir)?$'
+          msg: "INV-01 fs: os file calls go through internal/fsroot"
+        - pattern: '^filepath\.(Walk|WalkDir|Glob|EvalSymlinks)$'
           pkg: '^path/filepath$'
-          msg: "INV-01 fs: use internal/fsroot"
+          msg: "INV-01 fs: filepath walks, globs and symlink reads go through internal/fsroot"
         - pattern: '^ioutil\..*$'
           pkg: '^io/ioutil$'
-          msg: "INV-01 fs: use internal/fsroot"
+          msg: "INV-01 fs: io/ioutil is banned, use internal/fsroot"
+        # Standard-library helpers that open a file by name.
+        - pattern: '^(zip\.OpenReader|elf\.Open|macho\.Open|macho\.OpenFat|pe\.Open|plan9obj\.Open|buildinfo\.ReadFile|parser\.ParseDir|tls\.LoadX509KeyPair)$'
+          pkg: '^(archive/zip|debug/elf|debug/macho|debug/pe|debug/plan9obj|debug/buildinfo|go/parser|crypto/tls)$'
+          msg: "INV-01 fs: file-opening helpers go through internal/fsroot"
         # INV-01 http: never excluded, not even in internal/fsroot.
         - pattern: '^http\.(Dir|FileServer|FileServerFS|ServeFile|ServeFileFS|FS|NewFileTransport|NewFileTransportFS)$'
           pkg: '^net/http$'
           msg: "INV-01 http: serve files through Shelf's own handlers"
+        # INV-01 net: a unix socket is a filesystem path. Never excluded.
+        # net.Dial("unix", …) and net.Listen("unix", …) take the network as a
+        # string and stay open (docs/ci-gates.md).
+        - pattern: '^net\.(DialUnix|ListenUnix|ListenUnixgram|ResolveUnixAddr|UnixAddr|FileConn|FileListener|FilePacketConn)$'
+          pkg: '^net$'
+          msg: "INV-01 net: no unix sockets or descriptor-backed conns"
+        # INV-01 template: templates come from embed.FS with ParseFS. Never
+        # excluded.
+        - pattern: '^(template\.(ParseFiles|ParseGlob)|\*?template\.Template\.(ParseFiles|ParseGlob))$'
+          pkg: '^html/template$'
+          msg: "INV-01 template: parse templates from embed with ParseFS"
         # INV-02: no process execution.
         - pattern: '^os\.StartProcess$'
           pkg: '^os$'
-          msg: "INV-02 exec: no process execution"
-        # Never excluded: raw syscalls can reach execve or any fs call.
-        - pattern: '^syscall\.(Exec|ForkExec|StartProcess|Syscall|Syscall6|RawSyscall|RawSyscall6)$'
+          msg: "INV-02 exec: no os.StartProcess"
+        # Never excluded: raw syscalls (any *Syscall*, AllThreadsSyscall
+        # included) can reach execve or any fs call.
+        - pattern: '^syscall\.(.*Syscall.*|Exec|ForkExec|StartProcess)$'
           pkg: '^syscall$'
           msg: "INV-02 exec: no process execution or raw syscalls"
         # INV-01 syscall: syscall is a route around os.Root. Excluded only in
@@ -127,8 +166,14 @@ linters:
     presets: []
     rules:
       # INV-01 exceptions: only the "INV-01 fs:" and "INV-01 syscall:" bans,
-      # only these packages.
-      - path: '^internal/(fsroot|config|state)/'
+      # only files directly in these three package directories (no
+      # subpackages, no same-named directories elsewhere).
+      - path: '^internal/(fsroot|config|state)/[^/]+\.go$'
         linters:
           - forbidigo
-        text: "INV-01 (fs|syscall):"
+        text: 'forbidden because "INV-01 (fs|syscall):'
+      # E01-REQ-44: internal/config itself (no subpackages) may import go-toml.
+      - path: '^internal/config/[^/]+\.go$'
+        linters:
+          - depguard
+        text: "from list 'toml-config-only': E01-REQ-44:"

@@ -1,0 +1,19 @@
+# Shelf's exact dependency pins, read by deploy/ci/check-lint-gates.sh.
+# A dependency bump edits only go.mod, go.sum and this file; see
+# docs/ci-gates.md for the procedure. A new module (not a new version of a
+# listed one) also needs an ADR (INV-15) and the depguard allow list.
+#
+#   go <version>                      the go.mod go line
+#   require <module> <version>        a go.mod require line; add " // indirect"
+#                                     for an indirect one
+#   sum <go.sum line>                 one go.sum line, exactly
+#
+# go.mod holds exactly the module line, the go line and these requires; go.sum
+# holds exactly these lines.
+
+go 1.27.5
+
+# TOML parser ADR (decision-record-toml-parser).
+require github.com/pelletier/go-toml/v2 v2.4.3
+sum github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdDPYVpY=
+sum github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=

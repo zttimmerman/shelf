@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 fs
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-01 fs: os file calls go through internal/fsroot
 // INV-01: os.Open outside internal/fsroot, internal/config and internal/state.
 package web
 

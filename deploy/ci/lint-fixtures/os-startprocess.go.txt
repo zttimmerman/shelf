@@ -1,4 +1,4 @@
-// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-02 exec
+// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-02 exec: no os.StartProcess
 // INV-02: os.StartProcess, even in a package with the INV-01 exception.
 package fsroot
 

@@ -1,0 +1,2 @@
+// lint-gate: target=go.sum expect=pins-check match=go.sum: lacks pinned line
+github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdDPYVpY=

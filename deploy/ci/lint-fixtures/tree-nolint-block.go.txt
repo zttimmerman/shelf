@@ -1,0 +1,7 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=names all, forbidigo or depguard
+package web
+
+import "os"
+
+// Read is exported so the unused linter does not fire.
+func Read() ([]byte, error) { return os.ReadFile("x") } /* nolint:forbidigo // fixture: block comments count */

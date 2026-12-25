@@ -1,0 +1,7 @@
+// lint-gate: target=web/fixture_windows.go expect=tree-check match=imports plugin, banned in every file
+package web
+
+import (
+	"fmt"
+	x "plugin"
+)

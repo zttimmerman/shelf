@@ -1,0 +1,8 @@
+// lint-gate: target=web/fixture.go expect=depguard match=INV-02: no unsafe, it reaches any function through go:linkname
+// INV-02: unsafe (with //go:linkname) names any function, out of forbidigo's sight.
+package web
+
+import "unsafe"
+
+// Size is exported so the unused linter does not fire.
+var Size = unsafe.Sizeof(0)

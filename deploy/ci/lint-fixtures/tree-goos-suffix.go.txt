@@ -1,0 +1,2 @@
+// lint-gate: target=web/fixture_windows.go expect=tree-check match=GOOS/GOARCH file name suffix
+package web

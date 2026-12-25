@@ -1,0 +1,8 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 net: no unix sockets or descriptor-backed conns
+// INV-01: net.UnixAddr names a socket path for net.Dial or net.Listen.
+package web
+
+import "net"
+
+// Addr is exported so the unused linter does not fire.
+var Addr net.Addr = &net.UnixAddr{Name: "/run/x.sock", Net: "unix"}

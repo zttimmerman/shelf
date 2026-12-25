@@ -1,0 +1,11 @@
+// lint-gate: target=web/fixture.go expect=depguard match=INV-02: go/build runs the go command
+// INV-02: go/build runs the go command to find packages.
+package web
+
+import "go/build"
+
+// Find is exported so the unused linter does not fire.
+func Find() error {
+	_, err := build.Import("fmt", ".", build.FindOnly)
+	return err
+}

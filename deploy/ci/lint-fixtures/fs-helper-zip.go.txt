@@ -1,0 +1,14 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 fs: file-opening helpers go through internal/fsroot
+// INV-01: zip.OpenReader opens a file by name.
+package web
+
+import "archive/zip"
+
+// Open is exported so the unused linter does not fire.
+func Open() error {
+	r, err := zip.OpenReader("x")
+	if err != nil {
+		return err
+	}
+	return r.Close()
+}

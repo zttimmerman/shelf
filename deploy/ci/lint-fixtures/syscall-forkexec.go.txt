@@ -1,4 +1,4 @@
-// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-02 exec
+// lint-gate: target=internal/web/fixture.go expect=forbidigo match=INV-02 exec: no process execution or raw syscalls
 // INV-02: syscall.ForkExec.
 package web
 

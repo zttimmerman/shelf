@@ -1,0 +1,5 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=unknown //go: directive
+package web
+
+//go:noinline
+func f() {}

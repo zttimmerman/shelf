@@ -1,0 +1,4 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=import "C" (cgo) is not allowed
+package web
+
+import "C"

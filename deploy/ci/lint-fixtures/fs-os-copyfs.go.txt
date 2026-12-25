@@ -1,0 +1,13 @@
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-01 fs: os file calls go through internal/fsroot
+// INV-01: os.CopyFS writes a tree outside internal/fsroot.
+package web
+
+import (
+	"io/fs"
+	"os"
+)
+
+// Copy is exported so the unused linter does not fire.
+func Copy(f fs.FS) error {
+	return os.CopyFS("x", f)
+}

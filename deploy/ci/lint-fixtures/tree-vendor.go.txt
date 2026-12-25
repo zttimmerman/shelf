@@ -1,0 +1,2 @@
+// lint-gate: target=vendor/modules.txt expect=tree-check match=a vendor directory is not allowed
+# github.com/pelletier/go-toml/v2 v2.4.3

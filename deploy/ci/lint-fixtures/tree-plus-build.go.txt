@@ -1,0 +1,4 @@
+// lint-gate: target=web/fixture.go expect=tree-check match=build constraint lines are not allowed
+// +build windows
+
+package web

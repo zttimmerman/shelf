@@ -1,4 +1,4 @@
-// lint-gate: target=internal/config/fixture.go expect=forbidigo match=E01-REQ-44 toml
+// lint-gate: target=internal/config/fixture.go expect=forbidigo match=E01-REQ-44 toml: decode with NewDecoder and DisallowUnknownFields
 // E01-REQ-44: toml.Unmarshal ignores unknown keys, even in internal/config.
 package config
 

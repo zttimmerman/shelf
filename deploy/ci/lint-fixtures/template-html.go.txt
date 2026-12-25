@@ -1,4 +1,4 @@
-// lint-gate: target=web/fixture.go expect=forbidigo match=INV-06 template
+// lint-gate: target=web/fixture.go expect=forbidigo match=INV-06 template: no trusted-content conversions
 // INV-06: template.HTML( conversion marks data as trusted HTML.
 package web
 

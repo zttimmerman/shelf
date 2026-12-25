@@ -1,4 +1,4 @@
-// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-01 http
+// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-01 http: serve files through Shelf's own handlers
 // INV-01 http: http.FileServer is banned even inside internal/fsroot.
 package fsroot
 
