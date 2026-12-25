@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -357,6 +358,54 @@ func TestDocumentedSample(t *testing.T) {
 		if c.FilesPort != 8443 {
 			t.Errorf("block %d: files_port %s, want 8443", i+1, strconv.Itoa(c.FilesPort))
 		}
+	}
+}
+
+// TestDevConfig loads the development stack's config, which must be one that
+// production accepts (E01-REQ-40).
+func TestDevConfig(t *testing.T) {
+	data, err := os.ReadFile("../../deploy/dev/shelf.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Host != "localhost" || c.FilesPort != 8443 || c.AppPort != 443 {
+		t.Errorf("host %q, files_port %d, app_port %d; want localhost, 8443, 443", c.Host, c.FilesPort, c.AppPort)
+	}
+	if len(c.TrustedProxies) != 1 || c.TrustedProxies[0].String() != "127.0.0.1" {
+		t.Errorf("trusted_proxies = %v, want only 127.0.0.1", c.TrustedProxies)
+	}
+	if len(c.Folders) != 2 || len(c.Groups) != 2 {
+		t.Errorf("%d folders and %d groups, want 2 of each", len(c.Folders), len(c.Groups))
+	}
+}
+
+// TestConfigRefusesStandInKeys is X-7 in the stand-in ADR: no key can turn the
+// development identity stand-in on (INV-11, threat S5). X-6 in
+// deploy/ci/check-release-exclusion.sh tries the same keys on the release
+// binary.
+func TestConfigRefusesStandInKeys(t *testing.T) {
+	for _, c := range []struct{ name, toml, key string }{
+		{"dev_identity", "dev_identity = true\n" + good, "dev_identity"},
+		{"[standin] login", good + "\n[standin]\nlogin = \"alice@example.com\"\n", "standin"},
+		{"standin_login", "standin_login = \"alice@example.com\"\n" + good, "standin_login"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := writeConfig(t, 0o644)
+			if err := os.WriteFile(p, []byte(c.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, _, err := Load(p, os.Geteuid()+1)
+			if err == nil || cfg != nil {
+				t.Fatalf("accepted: %+v", cfg)
+			}
+			if ps := problems(t, err); len(ps) != 1 || ps[0].Key != c.key {
+				t.Errorf("problems %q, want one naming %s", ps, c.key)
+			}
+		})
 	}
 }
 

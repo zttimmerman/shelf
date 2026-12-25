@@ -1,10 +1,10 @@
 ---
 title: "ADR: The development identity stand-in is a separate proxy in Shelf's network namespace"
 template: decision-record
-version: 1.0.0
+version: 1.1.0
 status: final
 created: "2026-12-23"
-updated: "2026-12-23"
+updated: "2026-12-25"
 sources:
   - ../../../docs/security-invariants.md
   - ../threat-model.md
@@ -109,7 +109,7 @@ The release checks are one CI script, `deploy/ci/check-release-exclusion.sh`. It
 |---|---|---|---|
 | X-0 no workspace | Look for `go.work` anywhere in the repo, tracked or not | The repo checkout | Any `go.work` file |
 | X-1 build graph | `GOWORK=off go list -deps ./cmd/shelf`, with the release environment and flags; an error from `go list` also fails | Shelf's root module | Any package from the stand-in module, or any path containing `standin` |
-| X-2 build info | `go version -m` | The release binary | A `dep` or `=>` line names the stand-in module; a `-tags` setting is present; `CGO_ENABLED=0`, `-trimpath` or `-ldflags="-s -w"` is missing, which means this is not the release build |
+| X-2 build info | `go version -m` | The release binary | A `dep` or `=>` line names the stand-in module; a `-tags` setting is present; `CGO_ENABLED=0` or `-trimpath` is missing, or the binary has a symbol table or DWARF sections, which means this is not the release build (amended 2026-12-25, see [Amendments](#amendments)) |
 | X-3 symbols | Not in the script: release binaries are stripped (see Release flags) | — | — |
 | X-4 strings | `grep -a` for the marker, the stand-in module path and `STANDIN_` | The release binary | Any match |
 | X-5 flags | Run the binary with `-h` and compare the flag names with a committed list | The release binary | A flag not on the list, or any flag containing `standin` or `dev` |
@@ -360,6 +360,11 @@ This record sets work that the tickets below do not yet carry. Their tickets nee
 - **Story 1.5:** the optional `app_port` key (default 443) and its three tests in Confirmation; a distinct key name for the app listener's port; the config schema contract lists both; the route-audit test runs in CI with `CGO_ENABLED=0`. The [files-port CSP record](../decision-record-csp-files-port/decision-record-csp-files-port.md) says the app origin comes from `host` alone; with `app_port` it comes from `host` plus `app_port`, which needs a short amendment there.
 - **Story 1.6:** the stand-in, its module's CI gates (`go vet`, `govulncheck`, a `depguard` rule allowing only the standard library), `deploy/ci/check-release-exclusion.sh` with X-0 to X-2, X-4 to X-7 and X-10, the root `.dockerignore`, the dev-only Shelf build, and the Verify line's audit expectation for the other-container case.
 - **Story 1.7:** release flags with `-s -w`; X-8 and X-9 in the script with the Dockerfile; the dev stack moved onto the production Dockerfile; the E01-REQ-36 compose test run on the production image.
+
+## Amendments
+
+- **2026-12-25, X-2 (story 1.11).** `go version -m` never shows `-ldflags` when `-trimpath` is set ([go.dev/issue/52372](https://go.dev/issue/52372)), so X-2 cannot read `-s -w` there. It checks their effect instead: no symbol table (`go tool nm`) and no DWARF section (`readelf`). X-2 gets this, and the exact release build settings, from `deploy/ci/check-release-build.sh --settings`, which leaves out only the reproducibility check. Any other setting that the build info shows, such as `-tags` or `-gcflags`, also fails. Extra `-ldflags`, such as `-X`, do not: the build info hides them, and X-2 passes. Only the rebuild in the full `check-release-build.sh` catches those, and the CI `release` job runs that on the same binary.
+- **2026-12-25, settings and story numbers (story 1.11).** The two backend settings are `host:port` values, `STANDIN_APP_BACKEND` (default `127.0.0.1:8080`) and `STANDIN_FILES_BACKEND` (default `127.0.0.1:8443`), so a wrong host can be refused by name. `ReverseProxy` removes only `Forwarded` and `X-Forwarded-For`, `-Host` and `-Proto`, so the stand-in itself deletes every other `X-Forwarded-*` header and the `_` spellings. The work this record gives to story 1.6 was split on 2026-12-23: story 1.11 builds the stand-in, the dev stack and the checks; sign-in stays in story 1.6.
 
 ## Links
 

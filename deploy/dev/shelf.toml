@@ -1,0 +1,33 @@
+# The development stack's config: a normal production config, with nothing in it
+# that production would refuse. docs/config.md describes every key.
+host            = "localhost"
+auth_mode       = "tailscale"
+trusted_proxies = ["127.0.0.1"]
+files_port      = 8443
+
+[groups]
+admins = ["alice@example.com"]
+family = ["bob@example.com"]
+
+[[folder]]
+name = "photos"
+path = "/data/photos"
+
+[[folder]]
+name = "documents"
+path = "/data/documents"
+
+[[rules]]
+group  = "admins"
+folder = "photos"
+access = "modify"
+
+[[rules]]
+group  = "admins"
+folder = "documents"
+access = "modify"
+
+[[rules]]
+group  = "family"
+folder = "photos"
+access = "view"

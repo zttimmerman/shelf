@@ -1,0 +1,9 @@
+// lint-gate: target=deploy/dev/standin/fixture.go expect=depguard setup=unlisted-module match=not allowed from list 'main'
+// INV-15: the stand-in importing a module.
+package main
+
+import "example.com/unlisted"
+
+func name() string {
+	return unlisted.Name
+}

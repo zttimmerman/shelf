@@ -20,8 +20,11 @@
 #   expect=tree-check the repo-tree checks must fail, on a FAIL line holding the
 #                     target path and the match text.
 #   expect=pins-check the dependency-pin checks must fail the same way.
-# For tree-check and pins-check the header line is dropped, so the target gets
+#   expect=standin-check the stand-in module's checks must fail the same way.
+# For the three -check values the header line is dropped, so the target gets
 # only the lines after it (a go.mod or go.sum fixture is then exact).
+# A lint fixture under deploy/dev/standin/ is linted in that module, with the
+# same .golangci.yml.
 #
 # It is a shell script, not a Go test: running golangci-lint from Go needs
 # os/exec, which INV-02 bans.
@@ -43,7 +46,12 @@ golangci_sha256=9c738c6c83f6b3a604332ba6ac881601d2fd35bd1e08ce8d8796bbb524a0b71e
 # checks; any other nested go.mod fails.
 nested_modules=(
 	_bmad-output/initiative-shelf-v1/decision-record-landlock/probe
+	deploy/dev/standin
 )
+
+# The development identity stand-in's module. It is never part of a release, but
+# it is built and run, so standin_check and lint cover it too.
+standin=deploy/dev/standin
 
 # //go:build or // +build lines allowed in Shelf's own code, as
 # "<path>: <line text>". None today: lint sees every file only while no file
@@ -447,6 +455,31 @@ tree_check() {
 	return $_bad
 }
 
+# --- The stand-in module -------------------------------------------------------
+
+# standin_check DIR MODE: the stand-in's go.mod is exact, so it can import only
+# the standard library (E01-REQ-49, INV-15), and its files pass the tree checks.
+# Every line names the module or the file by its path in the repo.
+standin_check() {
+	local dir=$1/$standin mode=$2 _bad=0 go_pin
+	go_pin=$(sed -nE 's/^go (.+)$/\1/p' "$1/deploy/ci/pins.txt")
+	if [[ ! -f $dir/go.mod ]]; then
+		fail "$standin/go.mod: missing"
+	elif cmp -s "$dir/go.mod" <(printf 'module github.com/zttimmerman/shelf/%s\n\ngo %s\n' "$standin" "$go_pin"); then
+		ok "$standin/go.mod: exactly the module line and 'go $go_pin'"
+	else
+		fail "$standin/go.mod: must hold only the module line and 'go $go_pin'; the stand-in uses the standard library only"
+	fi
+	if [[ -e $dir/go.sum ]]; then
+		fail "$standin/go.sum: not allowed; the stand-in uses the standard library only"
+	fi
+	tree_check "$dir" "$mode" | sed -E "
+		s#^(ok  |FAIL) tree: #\\1 $standin: tree: #; t
+		s#^(ok  |FAIL) #\\1 $standin/#"
+	[[ ${PIPESTATUS[0]} -eq 0 ]] || _bad=1
+	return $_bad
+}
+
 # --- Lint-config messages and fixture headers --------------------------------
 
 # header_field HEADER KEY
@@ -504,6 +537,7 @@ run_check "config pin" config_pin_check
 run_check "messages" messages_check
 run_check "pins" pins_check "$repo"
 run_check "tree" tree_check "$repo" git
+run_check "stand-in" standin_check "$repo" git
 
 # --- Fixtures ---------------------------------------------------------------
 
@@ -542,7 +576,14 @@ else
 	fail "clean tree does not lint clean:"$'\n'"$out"
 	fails=$((fails + 1))
 fi
+if out=$(cd "$base/$standin" && "$lint" run -c "$base/.golangci.yml" ./... 2>&1); then
+	ok "clean stand-in module lints clean"
+else
+	fail "clean stand-in module does not lint clean:"$'\n'"$out"
+	fails=$((fails + 1))
+fi
 run_check "base tree" tree_check "$base" find
+run_check "base stand-in" standin_check "$base" find
 run_check "base pins" pins_check "$base"
 
 shopt -s nullglob
@@ -571,7 +612,7 @@ for fx in "${cases[@]}"; do
 		case_fail "$name: expect=$expect needs match=<text>"
 		continue
 	fi
-	if [[ ! $expect =~ ^([a-z]+|tree-check|pins-check)$ ]]; then
+	if [[ ! $expect =~ ^([a-z]+|tree-check|pins-check|standin-check)$ ]]; then
 		case_fail "$name: bad expect=$expect"
 		continue
 	fi
@@ -579,8 +620,11 @@ for fx in "${cases[@]}"; do
 	dir="$work/case-$name"
 	cp -a "$base" "$dir"
 	mkdir -p "$dir/$(dirname "$target")"
+	# The module the fixture belongs to, and the target's path in it.
+	mod=$dir rel=$target
+	if [[ $target == "$standin/"* ]]; then mod=$dir/$standin rel=${target#"$standin/"}; fi
 	case $expect in
-	tree-check | pins-check) tail -n +2 "$fx" >"$dir/$target" ;;
+	tree-check | pins-check | standin-check) tail -n +2 "$fx" >"$dir/$target" ;;
 	*) cp "$fx" "$dir/$target" ;;
 	esac
 
@@ -588,10 +632,10 @@ for fx in "${cases[@]}"; do
 	'') ;;
 	unlisted-module)
 		# A local module, so the case needs no network.
-		mkdir -p "$dir/_unlisted"
-		printf 'module example.com/unlisted\n\ngo 1.21\n' >"$dir/_unlisted/go.mod"
-		printf 'package unlisted\n\nconst Name = "unlisted"\n' >"$dir/_unlisted/unlisted.go"
-		printf '\nrequire example.com/unlisted v0.0.0\n\nreplace example.com/unlisted => ./_unlisted\n' >>"$dir/go.mod"
+		mkdir -p "$mod/_unlisted"
+		printf 'module example.com/unlisted\n\ngo 1.21\n' >"$mod/_unlisted/go.mod"
+		printf 'package unlisted\n\nconst Name = "unlisted"\n' >"$mod/_unlisted/unlisted.go"
+		printf '\nrequire example.com/unlisted v0.0.0\n\nreplace example.com/unlisted => ./_unlisted\n' >>"$mod/go.mod"
 		;;
 	*)
 		case_fail "$name: unknown setup $setup"
@@ -600,12 +644,12 @@ for fx in "${cases[@]}"; do
 	esac
 
 	case $expect in
-	tree-check | pins-check)
-		if [[ $expect == tree-check ]]; then
-			out=$(tree_check "$dir" find 2>&1)
-		else
-			out=$(pins_check "$dir" 2>&1)
-		fi
+	tree-check | pins-check | standin-check)
+		case $expect in
+		tree-check) out=$(tree_check "$dir" find 2>&1) ;;
+		pins-check) out=$(pins_check "$dir" 2>&1) ;;
+		standin-check) out=$(standin_check "$dir" find 2>&1) ;;
+		esac
 		code=$?
 		if [[ $code -eq 0 ]]; then
 			case_fail "$name: $expect passed; expected it to fail with \"$match\""
@@ -620,7 +664,7 @@ for fx in "${cases[@]}"; do
 		;;
 	esac
 
-	out=$(cd "$dir" && "$lint" run -c .golangci.yml ./... 2>&1)
+	out=$(cd "$mod" && "$lint" run -c "$dir/.golangci.yml" ./... 2>&1)
 	code=$?
 	if [[ $expect == pass ]]; then
 		if [[ $code -eq 0 ]]; then
@@ -632,7 +676,7 @@ for fx in "${cases[@]}"; do
 		case_fail "$name: lint exit $code, want 1 (issues found); expected $expect to fail:"$'\n'"$out"
 	elif grep -qE '\(typecheck\)$' <<<"$out"; then
 		case_fail "$name: the fixture does not type-check, so it proves nothing:"$'\n'"$out"
-	elif awk -v t="$target:" -v e="($expect)" -v m="$match" '
+	elif awk -v t="$rel:" -v e="($expect)" -v m="$match" '
 		index($0, t) == 1 && substr($0, length($0) - length(e) + 1) == e && index($0, m) { found = 1 }
 		END { exit !found }' <<<"$out"; then
 		case_ok "$name: $expect fails with \"$match\""

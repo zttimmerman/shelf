@@ -1,0 +1,6 @@
+// lint-gate: target=deploy/dev/standin/go.mod expect=standin-check match=must hold only the module line
+module github.com/zttimmerman/shelf/deploy/dev/standin
+
+go 1.27.5
+
+require github.com/pelletier/go-toml/v2 v2.4.3
