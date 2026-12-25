@@ -9,12 +9,16 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN deploy/ci/build-release.sh /out/shelf
+# A fixed mode: Shelf refuses a config its group can write, and a checkout may
+# have any umask. Set here, because COPY --chmod=0644 would also give the
+# /config directory 0644, which Shelf's user cannot enter.
+COPY --from=dev shelf.toml /out/config/shelf.toml
+RUN chmod 0755 /out/config && chmod 0644 /out/config/shelf.toml
 
 FROM scratch
 COPY --from=build /out/shelf /shelf
-# Fixed modes: Shelf refuses a config its group can write, and a checkout may
-# have any umask. Both stay owned by root.
-COPY --from=dev --chmod=0644 shelf.toml /config/shelf.toml
+# Owned by root, so Shelf cannot rewrite them.
+COPY --from=build /out/config/ /config/
 COPY --from=dev --chmod=0755 sample/ /data/
 USER 65532:65532
 ENTRYPOINT ["/shelf"]
