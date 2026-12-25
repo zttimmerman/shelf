@@ -6,9 +6,12 @@
 #   - the stand-in prints its marker;
 #   - Shelf logs no ERROR line and has made its live audit file, so it can write
 #     its state directory (E01-REQ-51);
+#   - alice signs in and sees exactly her folders, with one audit line in the
+#     file and one on stdout; an unlisted login gets 403 and one refusal line
+#     (E01-REQ-13, E01-REQ-14, E01-REQ-21);
 #   - a client on another address gets "connection refused" from Shelf's app
-#     listener, even with a forged identity header, while the public ports
-#     answer it, by design.
+#     listener, even with a forged identity header, and that adds no audit
+#     line, while the public ports answer it, by design.
 #
 # Usage:
 #   deploy/ci/check-dev-stack.sh          needs Docker with Compose, and host
@@ -117,6 +120,44 @@ want_no_errors() {
 	fi
 }
 
+# want_home CURL... URL: alice's home page, with exactly her folders.
+want_home() {
+	local body links
+	body=$("$@" -w '\nstatus %{http_code}\n' 2>&1)
+	links=$(grep -oE '"/browse/[^"]*"' <<<"$body" | tr '\n' ' ')
+	if [[ $body == *$'\nstatus 200' && $links == '"/browse/photos" "/browse/documents" ' ]]; then
+		ok "alice signs in and sees exactly photos and documents"
+	else
+		fail "alice's home page is wrong, with links ${links:-none}: $body"
+	fi
+}
+
+# want_audit WHEN SIGNED_IN REFUSED: the audit lines so far, in the file and on
+# stdout: SIGNED_IN for alice, REFUSED for mallory, and no others. The caller
+# defines audit_file and shelf_log, which print the file and Shelf's log.
+want_audit() {
+	local when=$1 signed_in=$2 refused=$3 what lines got i
+	for what in file stdout; do
+		for ((i = 0; i < 5; i++)); do # Docker's log can lag
+			[[ $i -eq 0 ]] || sleep 1
+			if [[ $what == file ]]; then
+				lines=$(audit_file)
+			else
+				lines=$(shelf_log | grep -F '"msg":"audit"')
+			fi
+			got="$(grep -c . <<<"$lines")"
+			got+=" $(grep -c '"sub":"alice@example.com".*"action":"sign-in".*"result":"ok"' <<<"$lines")"
+			got+=" $(grep -c '"sub":"mallory@example.com".*"action":"sign-in".*"result":"refused"' <<<"$lines")"
+			[[ $got == "$((signed_in + refused)) $signed_in $refused" ]] && break
+		done
+		if [[ $i -lt 5 ]]; then
+			ok "$when: the audit $what has $signed_in sign-in and $refused refusal"
+		else
+			fail "$when: the audit $what should have $signed_in sign-in and $refused refusal: $lines"
+		fi
+	done
+}
+
 with_docker() {
 	local cid ports image network out
 	if ! docker compose version >/dev/null 2>&1; then
@@ -137,14 +178,30 @@ with_docker() {
 	want_status "files port, https://localhost:8443/" 404 curl "${curl_args[@]}" https://localhost:8443/
 	want_marker "$("${compose[@]}" logs --no-color standin 2>&1)"
 
-	want_no_errors "$("${compose[@]}" logs --no-color shelf 2>&1)"
-
 	cid=$("${compose[@]}" ps -q shelf)
+	shelf_log() { "${compose[@]}" logs --no-color shelf 2>&1; }
+	audit_file() {
+		rm -f "$work/audit.jsonl"
+		docker cp "$cid:/config/state/audit/audit.jsonl" "$work/audit.jsonl" >/dev/null 2>&1 && cat "$work/audit.jsonl"
+	}
+
+	want_no_errors "$(shelf_log)"
 	if out=$(docker cp "$cid:/config/state/audit/audit.jsonl" "$work/audit.jsonl" 2>&1) && [[ -f $work/audit.jsonl ]]; then
 		ok "the live audit file is in Shelf's state directory"
 	else
 		fail "no live audit file in Shelf's state directory: $out"
 	fi
+
+	want_home curl "${curl_args[@]}" https://localhost/
+	want_audit "after alice's request" 1 0
+	if ! STANDIN_LOGIN=mallory@example.com STANDIN_NAME=Mallory "${compose[@]}" up --detach --no-deps standin >"$work/up.log" 2>&1 ||
+		! wait_ready curl "${curl_args[@]}" https://localhost/healthz; then
+		fail "the stand-in did not start again as mallory: $(cat "$work/up.log")"
+	else
+		want_status "an unlisted login" 403 curl "${curl_args[@]}" https://localhost/
+		want_audit "after mallory's request" 1 1
+	fi
+
 	ports=$(docker port "$cid" | LC_ALL=C sort)
 	if [[ $ports == $'443/tcp -> 127.0.0.1:443\n8443/tcp -> 127.0.0.1:8443' ]]; then
 		ok "the host ports are bound to 127.0.0.1 only"
@@ -161,7 +218,8 @@ with_docker() {
 	else
 		want_status "another container, the stand-in's app port" 200 "${other[@]}" https://shelf/healthz
 		want_status "another container, the stand-in's files port" 404 "${other[@]}" https://shelf:8443/
-		want_refused "another container, Shelf's app listener, forged login" "${other[@]}" http://shelf:8080/healthz
+		want_refused "another container, Shelf's app listener, forged login" "${other[@]}" http://shelf:8080/
+		want_audit "after the refused connection" 1 1
 	fi
 
 	if ! docker cp "$cid:/shelf" "$work/shelf"; then
@@ -202,11 +260,16 @@ locally() {
 
 	"$work/shelf" -config "$work/config/shelf.toml" >"$work/shelf.log" 2>&1 &
 	pids+=($!)
-	# With one address, let the stand-in find it, as it does in the stack.
-	STANDIN_LOGIN=alice@example.com STANDIN_NAME='Alice Example' STANDIN_APP_PORT=$port \
-		STANDIN_BIND=$([[ ${#addrs[@]} -eq 1 ]] || echo "$addr") \
-		"$work/standin" >"$work/standin.log" 2>&1 &
-	pids+=($!)
+	start_standin() { # LOGIN
+		# With one address, let the stand-in find it, as it does in the stack.
+		STANDIN_LOGIN=$1 STANDIN_APP_PORT=$port \
+			STANDIN_BIND=$([[ ${#addrs[@]} -eq 1 ]] || echo "$addr") \
+			"$work/standin" >"$work/standin.log" 2>&1 &
+		pids[1]=$!
+	}
+	start_standin alice@example.com
+	shelf_log() { cat "$work/shelf.log"; }
+	audit_file() { cat "$work/config/state/audit/audit.jsonl"; }
 
 	local -a own=(curl "${curl_args[@]}" --resolve "localhost:$port:$addr" --resolve "localhost:8443:$addr")
 	if ! wait_ready "${own[@]}" "https://localhost:$port/healthz"; then
@@ -228,7 +291,19 @@ locally() {
 		fail "no live audit file in Shelf's state directory"
 	fi
 	want_status "Shelf's app listener on 127.0.0.1 (control)" 200 curl "${curl_args[@]}" http://127.0.0.1:8080/healthz
-	want_refused "Shelf's app listener on $addr, forged login" curl "${curl_args[@]}" "http://$addr:8080/healthz"
+
+	want_home "${own[@]}" "https://localhost:$port/"
+	want_audit "after alice's request" 1 0
+	kill "${pids[1]}" && wait "${pids[1]}" 2>/dev/null
+	start_standin mallory@example.com
+	if ! wait_ready "${own[@]}" "https://localhost:$port/healthz"; then
+		fail "the stand-in did not start again as mallory: $(cat "$work/standin.log")"
+	else
+		want_status "an unlisted login" 403 "${own[@]}" "https://localhost:$port/"
+		want_audit "after mallory's request" 1 1
+	fi
+	want_refused "Shelf's app listener on $addr, forged login" curl "${curl_args[@]}" "http://$addr:8080/"
+	want_audit "after the refused connection" 1 1
 }
 
 case ${1:-} in

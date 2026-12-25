@@ -190,7 +190,38 @@ func TestHandlerNeverRedirects(t *testing.T) {
 			t.Errorf("GET %s: %d (Location %q), want %d", target, rec.Code, rec.Header().Get("Location"), want)
 		}
 	}
-	if rec := status(t, h, "POST", "/x"); rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST /x: %d, want 405", rec.Code)
+}
+
+// TestUnmatchedAnswers wants reqlog.Error for the app listener's 404 and 405,
+// and one fixed 404 for the files listener's.
+func TestUnmatchedAnswers(t *testing.T) {
+	app := NewApp(Options{CSRF: pass, Authorize: allow})
+	app.Add(Route{"GET", "/x", View, false, okHandler})
+	app.Add(Route{"GET", "/both", View, false, okHandler})
+	app.Add(Route{"POST", "/both", Modify, true, okHandler})
+	files := NewFiles(allow)
+	files.Add(Route{"GET", "/x", ViewingLink, false, okHandler})
+	for _, c := range []struct {
+		reg            *Registry
+		method, target string
+		status         int
+		allow, body    string
+	}{
+		{app, "GET", "/none", 404, "", "Not Found\nRequest ID: \n"},
+		{app, "GET", "//x", 404, "", "Not Found\nRequest ID: \n"},
+		{app, "POST", "/x", 405, "GET, HEAD", "Method Not Allowed\nRequest ID: \n"},
+		{app, "PUT", "/both", 405, "GET, HEAD, POST", "Method Not Allowed\nRequest ID: \n"},
+		{files, "GET", "/none", 404, "", "404 page not found\n"},
+		{files, "GET", "//x", 404, "", "404 page not found\n"},
+		{files, "POST", "/x", 404, "", "404 page not found\n"},
+	} {
+		h, err := c.reg.Handler()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := status(t, h, c.method, c.target)
+		if rec.Code != c.status || rec.Header().Get("Allow") != c.allow || rec.Body.String() != c.body {
+			t.Errorf("%s %s: %d, Allow %q, %q", c.method, c.target, rec.Code, rec.Header().Get("Allow"), rec.Body)
+		}
 	}
 }

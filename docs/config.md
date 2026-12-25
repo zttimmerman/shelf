@@ -74,7 +74,9 @@ Keys are lower case, exactly as written here. Any other key, or the same key in 
 | `[[folder]]` | no | `name`: unique, and used in web addresses: not empty, `.` or `..`, with no `/`, `\`, control characters or spaces around it. `path`: an absolute path to a directory that exists, with no trailing slash, `.`, `..` or double slash. It may not contain, be or sit inside the config file's directory (so not `/` or `/config`); do not link to it either, because Shelf compares the paths as written |
 | `[[rules]]` | no | `group` and `folder`: names defined above. `access`: `"view"` or `"modify"` |
 
-An account's access is the union of the rules for its groups. No rule means no access.
+An account's access is the union of the rules for its groups. No rule means no access to a folder: an account that a group lists but no rule covers can sign in, and sees no folders. An account in no group is refused.
+
+**Logins match exactly**, including case. Write each one as Tailscale Serve sends it. Serve encodes a login that is not plain ASCII (RFC 2047): `zoë@example.com` arrives as `=?utf-8?q?zo=C3=AB@example.com?=`, and that is what the config must hold. After a refused sign-in, the [audit entry](audit.md) shows the login as it arrived, in `sub`.
 
 Ports are whole numbers from 1 to 65535. The public ports are the ones browsers see, on Tailscale Serve. The listen ports are the ones Serve forwards to.
 

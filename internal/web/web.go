@@ -1,31 +1,38 @@
-// Package web is the app listener: its routes, the CSRF guard and the headers
-// every app response carries.
+// Package web is the app listener: its routes and pages, sign-in, the CSRF
+// guard and the headers every app response carries.
 package web
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 
+	"github.com/zttimmerman/shelf/internal/audit"
 	"github.com/zttimmerman/shelf/internal/authz"
+	"github.com/zttimmerman/shelf/internal/config"
+	"github.com/zttimmerman/shelf/internal/identity"
+	"github.com/zttimmerman/shelf/internal/session"
 	assets "github.com/zttimmerman/shelf/web"
 )
 
-// Options configure the app listener.
+// Options configure the app listener. All are required.
 type Options struct {
-	AppOrigin   string // for the INV-07 Origin check
-	FilesOrigin string // for the INV-06 CSP
-	ReadOnly    bool
-	Authorize   authz.Authorizer // nil refuses every route that is not public
-	CSRFToken   TokenFunc        // nil refuses every change
+	Config   *config.Config
+	Sessions *session.Store
+	Audit    func(audit.Entry) error // an error means nothing was recorded
+	Log      *slog.Logger
 }
 
 // Routes returns the app listener's route registry.
 func Routes(o Options) *authz.Registry {
+	a := &auth{grants: authz.NewGrants(o.Config), sessions: o.Sessions, audit: o.Audit, log: o.Log}
 	g := authz.NewApp(authz.Options{
-		ReadOnly:  o.ReadOnly,
-		Authorize: o.Authorize,
-		CSRF:      CSRF(o.AppOrigin, o.CSRFToken),
+		ReadOnly:  o.Config.ReadOnly,
+		Authorize: a.authorize,
+		CSRF:      CSRF(o.Config.AppOrigin(), csrfToken),
 	})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/{$}", Access: authz.SignedIn, Handler: http.HandlerFunc(a.home)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}", Access: authz.View, Handler: http.HandlerFunc(a.folder)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/healthz", Access: authz.Public, Handler: http.HandlerFunc(healthz)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: assets.StaticPrefix + "{name}", Access: authz.Public, Handler: assets.StaticHandler()})
 	return g
@@ -55,11 +62,11 @@ func Headers(filesOrigin string, next http.Handler) http.Handler {
 }
 
 // Handler returns the app listener's handler, or an error if the route audit
-// fails.
+// fails. It must run inside reqlog.Middleware, with ErrorPage.
 func Handler(o Options) (http.Handler, error) {
 	h, err := Routes(o).Handler()
 	if err != nil {
 		return nil, err
 	}
-	return Headers(o.FilesOrigin, h), nil
+	return Headers(o.Config.FilesOrigin(), identity.Filter(o.Config.TrustedProxies, h)), nil
 }

@@ -51,7 +51,7 @@ func serve(t *testing.T, h http.HandlerFunc) (*httptest.ResponseRecorder, string
 	req.Header.Set("Cookie", "__Host-session="+secret)
 	req.Header.Set("X-CSRF-Token", secret)
 	req.Header.Set("Tailscale-User-Login", secret)
-	Middleware(New(&buf), "app", mux).ServeHTTP(rec, req)
+	Middleware(New(&buf), "app", nil, mux).ServeHTTP(rec, req)
 	return rec, buf.String()
 }
 
@@ -114,7 +114,7 @@ func TestPanicAfterResponseStarted(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			h := Middleware(New(&buf), "app", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			h := Middleware(New(&buf), "app", nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if err := begin(w); err != nil {
 					t.Error(err)
 				}
@@ -141,7 +141,7 @@ func TestUnmatchedRouteAndClientID(t *testing.T) {
 	var buf bytes.Buffer
 	req := httptest.NewRequest(http.MethodGet, "/"+secret, nil)
 	req.Header.Set("X-Request-Id", secret)
-	Middleware(New(&buf), "files", http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), req)
+	Middleware(New(&buf), "files", nil, http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), req)
 	if l := lines(t, buf.String()); l[0]["route"] != "unmatched" || len(leaks(buf.String(), secret)) > 0 {
 		t.Errorf("unexpected log: %s", &buf)
 	}
@@ -172,5 +172,45 @@ func TestLeaksFindsALeak(t *testing.T) {
 	New(&buf).Info("request", "cookie", "__Host-session="+secret)
 	if len(leaks(buf.String(), secret)) != 1 {
 		t.Error("a cookie value in a log line was not found")
+	}
+}
+
+// TestErrorPage checks that Error and a panic send the listener's page, and
+// plain text if the page fails.
+func TestErrorPage(t *testing.T) {
+	good := func(w http.ResponseWriter, status int, id string) error {
+		w.WriteHeader(status)
+		_, err := w.Write([]byte("page " + id))
+		return err
+	}
+	bad := func(http.ResponseWriter, int, string) error { return errors.New(secret) }
+	for _, c := range []struct {
+		name   string
+		page   ErrorPage
+		h      http.HandlerFunc
+		status int
+		body   string // before the request ID
+	}{
+		{"error", good, func(w http.ResponseWriter, r *http.Request) { Error(w, r, 404) }, 404, "page "},
+		{"panic", good, func(http.ResponseWriter, *http.Request) { panic(secret) }, 500, "page "},
+		{"failing page", bad, func(w http.ResponseWriter, r *http.Request) { Error(w, r, 404) }, 404, "Not Found\nRequest ID: "},
+		{"failing page on a panic", bad, func(http.ResponseWriter, *http.Request) { panic(secret) }, 500, "Internal Server Error\nRequest ID: "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var id string
+			rec := httptest.NewRecorder()
+			Middleware(New(&bytes.Buffer{}), "app", c.page, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id = ID(r.Context())
+				w.Header().Set("Content-Length", "3")
+				w.Header().Set("Etag", secret)
+				c.h(w, r)
+			})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			if got := strings.TrimSpace(rec.Body.String()); rec.Code != c.status || id == "" || got != c.body+id {
+				t.Errorf("%d %q", rec.Code, got)
+			}
+			if rec.Header().Get("Content-Length") != "" || rec.Header().Get("Etag") != "" {
+				t.Errorf("headers of the body that was not sent: %v", rec.Header())
+			}
+		})
 	}
 }

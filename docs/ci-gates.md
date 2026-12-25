@@ -66,7 +66,7 @@ It checks the lock on the audit folder ([audit.md](audit.md)) between processes,
 
 ## `deploy/ci/check-dev-stack.sh`
 
-With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack.
+With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack.
 
 `--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
 

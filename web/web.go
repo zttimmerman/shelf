@@ -11,13 +11,14 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
-	"io"
 	"io/fs"
 	"net/http"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/zttimmerman/shelf/internal/reqlog"
 )
 
 var (
@@ -95,7 +96,7 @@ func mustLoadPages() map[string]*template.Template {
 
 // StaticHandler serves the embedded static files. It looks a request up by
 // exact name after the /static/ prefix; anything else is 404. Only GET and
-// HEAD are allowed. Every response carries X-Content-Type-Options: nosniff.
+// HEAD are allowed. Errors go through reqlog.Error. Every response carries X-Content-Type-Options: nosniff.
 func StaticHandler() http.Handler {
 	return http.HandlerFunc(serveStatic)
 }
@@ -104,13 +105,13 @@ func serveStatic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		reqlog.Error(w, r, http.StatusMethodNotAllowed)
 		return
 	}
 	name, ok := strings.CutPrefix(r.URL.Path, StaticPrefix)
 	f, found := staticFiles[name]
 	if !ok || !found {
-		http.NotFound(w, r)
+		reqlog.Error(w, r, http.StatusNotFound)
 		return
 	}
 	h := w.Header()
@@ -133,21 +134,51 @@ func Pages() []string {
 	return names
 }
 
-// RenderPage renders the named page into w. The page is rendered into a
-// buffer first, so a template error never sends half a page.
-func RenderPage(w io.Writer, name string, data any) error {
+// The pages, and the data each one takes.
+const (
+	PageHome   = "home"   // HomeData
+	PageFolder = "folder" // FolderData
+	PageError  = "error"  // ErrorData
+)
+
+// HomeData is the home page: the account and the folders it may view.
+type HomeData struct {
+	Login   string
+	Folders []FolderLink
+}
+
+// FolderLink is a folder's name and the path of its page, already escaped.
+type FolderLink struct {
+	Name string
+	Path string
+}
+
+// FolderData is a folder's page.
+type FolderData struct {
+	Name string
+}
+
+// ErrorData is the error page. It has no place for a detail (INV-14).
+type ErrorData struct {
+	Status    string // the status text
+	RequestID string
+}
+
+// RenderPage answers with the named page. Every HTML response comes from here,
+// and nothing else sets the text/html type. The page is rendered into a buffer
+// first: if RenderPage returns an error, it has sent nothing.
+func RenderPage(w http.ResponseWriter, status int, name string, data any) error {
 	t, ok := pages[name]
 	if !ok {
 		return fmt.Errorf("web: unknown page %q", name)
 	}
-	return render(w, t, data)
-}
-
-func render(w io.Writer, t *template.Template, data any) error {
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "base.html", data); err != nil {
 		return fmt.Errorf("web: render: %w", err)
 	}
-	_, err := buf.WriteTo(w)
-	return err
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = buf.WriteTo(w) // a write error means the client went away
+	return nil
 }

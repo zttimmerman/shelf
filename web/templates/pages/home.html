@@ -1,0 +1,8 @@
+{{define "content"}}<main>
+<h1>Shelf</h1>
+<p>Signed in as <strong>{{.Login}}</strong></p>
+{{if .Folders}}<ul class="folders">
+{{range .Folders}}<li><a href="{{.Path}}">{{.Name}}</a></li>
+{{end}}</ul>
+{{else}}<p>No folders. Your account has no access to any folder yet.</p>
+{{end}}</main>{{end}}

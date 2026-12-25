@@ -17,7 +17,7 @@ You need Docker with Compose 2.17 or later, and ports 443 and 8443 free on your 
 docker compose -f deploy/dev/compose.yaml up --build
 ```
 
-Open `https://localhost`. The files port is `https://localhost:8443`. The stand-in makes a new self-signed certificate at each start, so the browser asks you to accept it, once per port. For now only `/healthz` and `/static/` answer; sign-in and pages come with later stories.
+Open `https://localhost`. The files port is `https://localhost:8443`. The stand-in makes a new self-signed certificate at each start, so the browser asks you to accept it, once per port. It opens the home page as `alice@example.com`, with the folders that login may see. A folder's page shows only its name until story 1.8 adds the listing.
 
 The config and sample folders are copied into the image. After you edit them, run `up --build` again. To stop: `docker compose -f deploy/dev/compose.yaml down`.
 
@@ -39,7 +39,7 @@ STANDIN_LOGIN=bob@example.com STANDIN_NAME="Bob Example" docker compose -f deplo
 |---|---|---|
 | `alice@example.com` (default) | `admins` | view and modify `photos` and `documents` |
 | `bob@example.com` | `family` | view `photos` |
-| any other | none | none |
+| any other | none | none: every page answers 403 |
 
 ## Use another port
 

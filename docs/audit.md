@@ -2,8 +2,6 @@
 
 Shelf writes one entry for each audited event (INV-13), to the audit file and to stdout. This page is the contract for the entry format and the file layout. `internal/audit` and `internal/state` implement it. The [audit rotation ADR](../_bmad-output/initiative-shelf-v1/decision-record-audit-rotation/decision-record-audit-rotation.md) says why it works this way.
 
-Nothing writes an entry yet. Sign-ins come first, with story 1.6.
-
 ## An entry
 
 One JSON object on one line, with exactly these fields, all strings and always present:
@@ -12,8 +10,8 @@ One JSON object on one line, with exactly these fields, all strings and always p
 |---|---|
 | `ts` | When the entry was written: RFC 3339 in UTC, always with six decimals, such as `2026-12-25T09:30:00.123456Z` |
 | `request_id` | The request's ID, as in the request log line and on error pages |
-| `sub` | The account's login |
-| `source_ip` | The client's IP address |
+| `sub` | The account's login, or empty if the request had no valid one |
+| `source_ip` | The client's IP address: from `X-Forwarded-For` if a trusted proxy sent the request, otherwise the peer's |
 | `action` | What was done |
 | `root` | The folder's name, or empty if the event is about no folder |
 | `path` | The path inside the folder, or empty |
@@ -22,10 +20,19 @@ One JSON object on one line, with exactly these fields, all strings and always p
 The story that adds an event defines its `action` and `result` values here. An entry never holds anything else (INV-14).
 
 ```json
-{"ts":"2026-12-25T09:30:00.123456Z","request_id":"K3V0XJ5T2N7QW4R8YB6MZC1DAE","sub":"alice@example.com","source_ip":"100.64.0.1","action":"…","root":"","path":"","result":"…"}
+{"ts":"2026-12-25T09:30:00.123456Z","request_id":"K3V0XJ5T2N7QW4R8YB6MZC1DAE","sub":"alice@example.com","source_ip":"100.64.0.1","action":"sign-in","root":"","path":"","result":"ok"}
 ```
 
 The stdout copy is a log line with `msg` `audit`, holding the same fields with the same values, plus the log's own `time`, `level` and `msg`.
+
+## Events
+
+| `action` | `result` | When |
+|---|---|---|
+| `sign-in` | `ok` | A listed account gets a new session. The entry is written first, so a session never exists without one. Later requests in the session write nothing |
+| `sign-in` | `refused` | A request to a page came with a login that no group lists, or with no valid login. Every such request writes an entry |
+
+A client that keeps getting refused can push older entries out of the files ([limits](#files)). The stdout copy is separate.
 
 ## Files
 
