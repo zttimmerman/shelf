@@ -222,25 +222,11 @@ jobs:
     permissions:
       contents: read
       packages: write
-    env:
-      IMAGE: ghcr.io/zttimmerman/shelf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build
-        run: >-
-          docker build --file deploy/Dockerfile
-          --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
-          --label "org.opencontainers.image.revision=${GITHUB_SHA}"
-          --tag "$IMAGE:edge" --tag "$IMAGE:sha-${GITHUB_SHA}" .
-      - name: No stand-in in the image
-        run: deploy/ci/check-release-exclusion.sh --image "$IMAGE:edge"
-      - name: Push
+      - name: Build, check and push
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          docker push "$IMAGE:sha-${GITHUB_SHA}"
-          docker push "$IMAGE:edge"
-          docker logout ghcr.io
+        run: deploy/ci/publish-image.sh ghcr.io/zttimmerman/shelf
