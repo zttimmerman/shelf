@@ -9,9 +9,10 @@ services:
   shelf:
     build:
       context: ../..
-      dockerfile: deploy/dev/shelf.Dockerfile
-      additional_contexts:
-        dev: .
+      dockerfile: deploy/Dockerfile
+    # The production image, but only Shelf: the stand-in plays the part of
+    # tailscaled and Serve, so the init and tailscaled do not run.
+    entrypoint: ["/shelf"]
     # The stand-in shares this service's network, so its ports are declared
     # here. Only this machine can reach them.
     ports:
@@ -22,6 +23,10 @@ services:
       net.ipv4.ip_unprivileged_port_start: "0"
     read_only: true
     volumes:
+      # Read-only, so Shelf cannot rewrite them. Shelf refuses a config that
+      # its group or others can write: keep shelf.toml at mode 0644.
+      - ./shelf.toml:/config/shelf.toml:ro
+      - ./sample:/data:ro
       # The one place Shelf writes: the audit log. The image gives it to
       # Shelf's user.
       - state:/config/state

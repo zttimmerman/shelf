@@ -1,6 +1,6 @@
 // Command shelf is the Shelf server. It reads one config file, refuses to
 // start on anything unsafe, and serves the app and files listeners on
-// 127.0.0.1.
+// 127.0.0.2.
 package main
 
 import (

@@ -1,0 +1,210 @@
+# Install Shelf on Unraid 7
+
+These notes are for the author's first install. The setup guide for other people comes with the first release.
+
+Shelf runs as one container that holds Shelf and Tailscale. Browsers reach it over your tailnet only, at `https://<name>.<tailnet>.ts.net`. The container publishes no port. It starts Tailscale and sets up both Tailscale Serve ports itself; you only open its sign-in link once.
+
+To record the install time, start a clock when you click **Add Container** (step 4) and stop it when you see your folders (step 6).
+
+## 1. Prepare the tailnet
+
+In the [Tailscale admin console](https://login.tailscale.com/admin/dns), under **DNS**, turn on **MagicDNS** and **HTTPS Certificates**. Without certificates Tailscale Serve cannot serve HTTPS.
+
+## 2. Build the image
+
+There is no registry image yet, so build it on the server, in a terminal, from a checkout of this repository:
+
+```sh
+cd /path/to/shelf
+docker build -f deploy/Dockerfile -t shelf:local .
+```
+
+The build downloads the Go image (about 1 GB on the Docker disk). Step 4 says how to free it.
+
+## 3. Prepare `/config`
+
+Do this before the first start. Stay in the checkout:
+
+```sh
+dir=/mnt/user/appdata/shelf
+mkdir -p $dir/state $dir/tailscale
+cp deploy/unraid/shelf.toml $dir/shelf.toml
+chown root:root $dir $dir/shelf.toml
+chmod 0755 $dir
+chmod 0644 $dir/shelf.toml
+chown 99:100 $dir/state $dir/tailscale
+chmod 0700 $dir/state $dir/tailscale
+nano $dir/shelf.toml
+```
+
+In `shelf.toml`, set:
+
+- `host`: the device's full Tailscale name. The template names the device `shelf`, so this is `shelf.` plus your tailnet's name from the admin console's **DNS** page;
+- `admins`: your Tailscale login, exactly as the admin console shows it;
+- one `[[folder]]` and its `[[rules]]` for each folder you want to see. [config.md](config.md) describes every key.
+
+Leave `trusted_proxies`, `files_port`, `app_port` and the listen ports as they are: the container sets up Serve for those ports.
+
+| In `/config` | Owner | Mode | What it is |
+|---|---|---|---|
+| the folder itself | root | 0755 | If Shelf's user owned it, a bug in Shelf could put another `shelf.toml` in place |
+| `shelf.toml` | root | 0644 | The access rules. Shelf reads them and can never change them |
+| `state/` | 99:100 | 0700 | Shelf's own files: for now, the [audit log](audit.md) |
+| `tailscale/` | 99:100 | 0700 | Tailscale's state. Keep it private: with a copy, someone else can act as this device |
+
+Nothing else belongs there. Shelf runs as 99:100, Unraid's `nobody:users`. Always edit `shelf.toml` in a terminal as root: an edit through a network share can change its owner. Shelf reads it only when it starts, so restart the container after a change.
+
+## 4. Add the container
+
+```sh
+cp deploy/unraid/shelf.xml /boot/config/plugins/dockerMan/templates-user/my-shelf.xml
+```
+
+In Unraid, open **Docker**, click **Add Container** and choose **shelf** under **Template**. Then:
+
+- set **Folder: media** to the folder on the server;
+- for each further `[[folder]]`, add a path whose container path is the folder's `path`, such as `/data/photos`. Set its access mode to **Read Only**, unless a rule gives `modify` on it;
+- leave the network on **Bridge**. Never use **Host**, and add no port;
+- leave Unraid's own **Use Tailscale** off. It sets up only one Serve port, resets Serve at each start and needs root;
+- keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges.
+
+Click **Apply**, and turn on **Autostart**.
+
+Now that a container uses `shelf:local`, you can free the space the build took. Do not do it earlier: the second command would delete the image you just built.
+
+- If the build printed lines like `#5 [build 2/8]`, it used BuildKit: run `docker builder prune -a`, which deletes the build cache.
+- If it printed lines like `Step 1/15`, it used the classic builder: run `docker image prune -a`. It deletes every image that no container uses, not only Shelf's.
+
+## 5. Sign in to Tailscale
+
+Open the container's **Logs**. Find the line `init: Tailscale is not signed in`, open the link below it and approve the device. The log then shows:
+
+```text
+init: Tailscale Serve sends port 443 to the app and port 8443 to the files listener
+```
+
+If the log shows another link, such as one to enable HTTPS, open it too. The container keeps trying.
+
+In the admin console, under **Machines**:
+
+- check that the device is called `shelf`. If that name was taken, Tailscale adds a number: rename one of the devices, or change `host` in `shelf.toml`, then restart the container;
+- open the device's menu and choose **Disable key expiry**. Otherwise Shelf goes offline when the key expires, 180 days later by default. If that happens, restart the container and open the new link.
+
+The container signs in once and sets up Serve again at every start. If the automatic setup does not work, run the same commands yourself:
+
+```sh
+docker exec shelf tailscale up
+docker exec shelf tailscale serve --bg --https=443 http://127.0.0.2:8080
+docker exec shelf tailscale serve --bg --https=8443 http://127.0.0.2:8443
+docker exec shelf tailscale serve status
+```
+
+The address is `127.0.0.2`, not `127.0.0.1`: Tailscale passes other tailnet connections on to `127.0.0.1`, so Shelf does not listen there. Never turn on Tailscale Funnel for this device. It opens the port to the internet.
+
+## 6. Open Shelf
+
+Open `https://shelf.<tailnet>.ts.net/` on a device signed in to your tailnet. The first page can take some seconds, while Tailscale gets the certificate. You should see your folders.
+
+If the page says **Forbidden**, your login does not match `shelf.toml`. The `audit` line in the container's log shows it as it arrived, in `sub`.
+
+## 7. Check it on the server
+
+Record the results in the Notes of story 1.7 (`_bmad-output/initiative-shelf-v1/tickets/epic-sign-in-and-browse/tickets/story-shelf-runs-as-one-container-on-unraid-7.md`). CI runs the same checks on the image, except those that need a tailnet.
+
+**Do this before step 8.** Two checks, the unlisted account and the tailnet side door, need a tailnet policy that lets those devices reach every port of `shelf`, as a new tailnet's default does. Under a stricter policy Tailscale itself blocks them, and they say nothing about Shelf.
+
+| Record | How | Want |
+|---|---|---|
+| Install time (E01-REQ-41, OKR-2) | The clock from the top of this page | Minutes: 15 is good, 30 passable |
+| Sign-in and certificate (E01-REQ-35) | Open `https://shelf.<tailnet>.ts.net/` on your phone | Your folders, and no certificate warning |
+| Files port (E01-REQ-35) | Open `https://shelf.<tailnet>.ts.net:8443/anything` | 404 from Shelf. **If the two ports do not both work, stop: the architecture depends on them, and story 1.8 waits** |
+| Restart (E01-REQ-35) | Restart the container and open both addresses again | Both still work, with no new sign-in link |
+| Unlisted account (E01-REQ-14) | Open Shelf from a tailnet account that `shelf.toml` does not list | Shelf's own page, headed **Forbidden**, with a request ID, and a new `audit` line in the container's log with that login in `sub` and `"result":"refused"`. If the page does not load at all, Tailscale blocked it and the check proves nothing |
+| Another container (E01-REQ-36) | Command A, with port 8080 and then 8443 | `Connection refused` |
+| Tailnet side door (E01-REQ-36) | Command B, on another tailnet computer. Port 8080 only: 8443 is a Serve port and answers | `Connection refused`. A timeout proves nothing: the policy or the network blocked it |
+| Users (E01-REQ-33) | `docker exec shelf ps -o pid,user,args` | `tailscaled` and `/shelf`, neither as root |
+| Hardening (E01-REQ-39) | Command C | `bridge ["ALL"] ["no-new-privileges:true"]`, then `false` for each view-only folder |
+| Config file (E01-REQ-55) | Command D | `0 0 644`, then two refusals |
+| `/config` (E01-REQ-55) | `ls -A /mnt/user/appdata/shelf` after a restart | `shelf.toml`, `state`, `tailscale` |
+| Memory (E01-REQ-38) | Command E, after 5 idle minutes | 100000 kB or less |
+| Either process ends (E01-REQ-34) | `docker exec shelf sh -c 'kill -9 $(pidof tailscaled)'`. Start the container again, then the same with `shelf` | The container stops each time |
+| Unraid's own Tailscale (E01-REQ-57) | See below | What you found, with the Unraid version |
+
+```sh
+# A: another container, with a forged login
+ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' shelf)
+docker run --rm --entrypoint wget shelf:local -T 5 -O - --header 'Tailscale-User-Login: alice@example.com' http://$ip:8080/
+
+# B: from another computer on the tailnet, with your own login
+curl -m 10 -H 'Tailscale-User-Login: alice@example.com' http://shelf.<tailnet>.ts.net:8080/
+
+# C
+docker inspect -f '{{.HostConfig.NetworkMode}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' shelf
+docker inspect -f '{{range .Mounts}}{{.Destination}} {{.RW}}{{"\n"}}{{end}}' shelf
+
+# D
+docker exec shelf stat -c '%u %g %a' /config/shelf.toml
+docker exec shelf sh -c 'echo x >>/config/shelf.toml'
+docker exec shelf chmod 0666 /config/shelf.toml
+
+# E: Shelf alone; docker stats also counts Tailscale
+docker exec shelf sh -c 'grep VmRSS /proc/$(pidof shelf)/status'
+```
+
+**Unraid's own Tailscale (E01-REQ-57).** The question is whether Unraid's per-container **Use Tailscale** option can serve ports 443 and 8443 to Shelf's listeners, `127.0.0.2:8080` and `127.0.0.2:8443`. If it can, Shelf's image may not need Tailscale at all; that is for the architect to decide. Try it on a second, temporary container with its own copy of the appdata folder (without `tailscale/`), never on the real one. Record whether it starts with the template's Extra Parameters, what `docker exec <name> tailscale serve status` shows, whether a second port survives a restart, and the Unraid version. Then delete that container, its folder and its device in the admin console.
+
+## 8. Limit the tailnet to two ports
+
+A new tailnet lets every device reach every port of every other device. Shelf does not depend on this step, but it is a second layer. In the admin console, under **Access controls**, name the device by its Tailscale address and allow only the two ports to it:
+
+```json
+{
+  "hosts": { "shelf": "100.64.0.10" },
+  "grants": [
+    { "src": ["alice@example.com"], "dst": ["shelf"], "ip": ["tcp:443", "tcp:8443"] }
+  ]
+}
+```
+
+Rules only ever add access. While the default rule that allows everything (`"src": ["*"], "dst": ["*"]`) is still there, this one changes nothing. Replace the default with rules for your other devices first, or you lose access to them.
+
+## Updates and restarts
+
+- **Update:** update the checkout, build the image again (step 2), then open the container's **Edit** page in Unraid and click **Apply**, which makes it anew from the new image. `/config` stays. Unraid cannot check a local image for updates, so ignore its **not available**, and do not use **Force Update**. Tailscale comes with the image too, so update it the same way.
+- **A restart ends every session.** The next request signs you in again without asking.
+- **The container stops when Shelf or Tailscale does,** and nothing inside restarts it. To let Docker try again, add `--restart=on-failure:5` to the Extra Parameters. After a refused config the log says what is wrong.
+
+## Backups
+
+Shelf keeps nothing outside `/config`, so Unraid's Appdata Backup plugin is enough. For the audit log, know this:
+
+- **The backup is an off-box copy of the audit log only if its destination is off the server.** A copy on the same server can be changed by whoever changed the original.
+- The plugin's **retention setting** limits how much off-box history you have.
+- The plugin **stops the container** while it runs. That ends every session, until the next request signs in again.
+- **Never move or delete rotated audit files** (`state/audit/audit-NNNNNN.jsonl`). Shelf deletes old ones itself. If you do it, their numbers come round again, and a backup may already hold those names.
+- The backup also holds `tailscale/`, so keep it as private as the server. After a restore, check the owners and modes in step 3.
+
+## Logs
+
+The container's log holds Shelf's log, a copy of every audit entry, and Tailscale's messages. While the audit file cannot be written, this copy is the only record.
+
+- **Unraid caps the log.** Under **Settings > Docker** (Docker stopped, advanced view), **Docker LOG maximum size** and **Docker LOG number of files** decide when old lines are dropped, audit lines included. Raise them if you rely on this copy.
+- **Do not use Docker's `mode=non-blocking` log option.** It drops lines when its buffer is full.
+- **Optional: send the log to a syslog server.** Add this to the Extra Parameters:
+
+  ```text
+  --log-driver=syslog --log-opt syslog-address=tcp+tls://<host>:6514 --log-opt syslog-tls-ca-cert=/path/ca.pem
+  ```
+
+  Add `syslog-tls-cert` and `syslog-tls-key` if the server asks for a client certificate. The paths are on the Unraid server.
+  - With `tcp` or `tcp+tls`, **the container does not start while the syslog server is unreachable.**
+  - **Do not use `udp://`.** It drops entries without telling anyone and sends them unencrypted.
+
+## Accepted risks
+
+- **Hard links.** Someone with a shell on the server who can write in a served folder can hard-link a file from elsewhere on the same disk into it, and Shelf then shows that file. Do not let users you do not trust write there.
+- **Mount points inside a served folder are followed.** Whatever is mounted there is served too.
+- **A signed-in, unlocked device has its account's access.** Lock your devices, and remove a lost one in the admin console.
+- **The audit log can be changed by a compromised Shelf,** because its user owns the files. Keep a copy off the server (see Backups).
+- **Shelf and Tailscale run as the same user,** so a serious bug in Shelf could read Tailscale's state and act as this device on your tailnet. Step 8 does not prevent that; it limits only what may connect to Shelf. If you suspect it, remove the device in the admin console. This is still open, and waits for the E01-REQ-57 finding.
+- **Unraid's kernel has no Landlock,** so Shelf's own path checks and the container are what keep it inside the served folders. Mount only those folders.

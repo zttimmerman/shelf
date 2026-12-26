@@ -1,6 +1,6 @@
 # CI gates
 
-Every pull request runs `.github/workflows/ci.yml`. Its six gate jobs enforce the security invariants (`docs/security-invariants.md`) that a machine can check. A seventh job, `gates`, passes only when all six succeeded, so it is the one check to require before a merge. A skipped, cancelled or failed job fails it.
+Every pull request runs `.github/workflows/ci.yml`. Its seven gate jobs enforce the security invariants (`docs/security-invariants.md`) that a machine can check. An eighth job, `gates`, passes only when all seven succeeded, so it is the one check to require before a merge. A skipped, cancelled or failed job fails it.
 
 | Job | What it runs |
 |---|---|
@@ -10,6 +10,7 @@ Every pull request runs `.github/workflows/ci.yml`. Its six gate jobs enforce th
 | `vuln` | `govulncheck ./...` |
 | `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)). Then `deploy/ci/check-release-exclusion.sh` on the same binary and `--self-test`, and `deploy/ci/check-audit-lock.sh` on it (below) |
 | `dev-stack` | `deploy/ci/check-dev-stack.sh`: the [development stack](dev-stack.md) in Docker (below) |
+| `image` | `deploy/ci/check-init.sh`, then `deploy/ci/check-image.sh`: the production image in Docker (below) |
 
 `test`, `lint` and `vuln` also run in the development identity stand-in's own module, `deploy/dev/standin`: `go mod tidy -diff`, `go vet`, `go test`, `golangci-lint` with the same `.golangci.yml`, and `govulncheck`.
 
@@ -52,8 +53,12 @@ It proves that a release binary cannot link, hold or enable the development iden
 | X-4 | the binary holds the stand-in's marker, module path or `STANDIN_` |
 | X-5 | the binary's flags are not exactly the list in the script (`-config`) |
 | X-6 | the binary accepts a stand-in config key, does not name it, or tries to open a port |
+| X-8 | a file in the production image has a path with `standin` or `deploy/dev`, or holds one of the X-4 strings |
+| X-9 | the production image's config (entrypoint, command, environment, ports, labels and the rest) names the stand-in |
 
-It runs every check, prints `FAIL` for a check that cannot run, and exits non-zero on any `FAIL`. `--self-test` (X-10) makes four wrong builds in copies of the checkout: the stand-in as a dependency, through a `go.work`, a build tag, and no release flags. It fails unless the script passes a clean build and fails each wrong one, naming what is wrong. It also tries a missing binary and a program that accepts every stand-in key. X-7 is `TestConfigRefusesStandInKeys` in `internal/config`.
+`--image <image>` runs X-8 and X-9; the binary form runs the others. Both need the thing they check: the `image` job gives them the production image and the binary copied out of it.
+
+It runs every check, prints `FAIL` for a check that cannot run, and exits non-zero on any `FAIL`. `--self-test` (X-10) makes four wrong builds in copies of the checkout: the stand-in as a dependency, through a `go.work`, a build tag, and no release flags. It fails unless the script passes a clean build and fails each wrong one, naming what is wrong. It also tries a missing binary and a program that accepts every stand-in key. `--image-self-test <image>` does the same for X-8 and X-9, with six wrong images made from the given one and a missing image. X-7 is `TestConfigRefusesStandInKeys` in `internal/config`.
 
 A new Shelf flag must be added to `want_flags` in the script.
 
@@ -66,13 +71,32 @@ It checks the lock on the audit folder ([audit.md](audit.md)) between processes,
 
 ## `deploy/ci/check-dev-stack.sh`
 
-With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack.
+With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack. The stack uses the production image, with `/shelf` as its entrypoint.
 
-`--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
+`--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It also checks that nothing answers on `127.0.0.1`, where `tailscaled` forwards in production. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
+
+## `deploy/ci/check-init.sh`
+
+It runs `deploy/init.sh` against stub programs, with no Docker and no tailnet: signed out, then signed in; already signed in; each setup command failing once; `kill -9` and a plain exit of either program; SIGTERM; and a program that ignores SIGTERM. It is plain `sh`, so `check-image.sh` runs it again under the image's own shell, busybox `ash`. That shell's `wait -n` does not dependably return when the first child ends, so the init does not use it. The script replaces the init's settings by name, and fails if one is gone.
+
+## `deploy/ci/check-image.sh`
+
+It builds `deploy/Dockerfile` and runs the image as Unraid does: with the template's own Extra Parameters, the sample config, and a `/config` prepared as [install.md](install.md) says. The stand-in has no part in it. It checks:
+
+- the template (`deploy/unraid/shelf.xml`): bridge network, no port, no variable, every capability dropped, `no-new-privileges`, and mounts that match the sample config; and that the sample config trusts `127.0.0.1` only;
+- that every base image is pinned by digest and that the Dockerfile has no BuildKit-only syntax;
+- the size, at most 150 MB unpacked; X-8 and X-9 and their self-test; and the binary checks on the Shelf binary copied out of the image;
+- that every process runs as 99:100 with no capability, that `tailscaled` is in userspace mode, and that the first start logs a sign-in link;
+- that a forged login gets "connection refused" from another container, and on `127.0.0.1` inside this one, on both ports, with no audit line (threat S1);
+- that Shelf's user cannot write, `chmod`, rename or replace `shelf.toml`, and that `/config` holds only its three entries after a restart (threat E2);
+- that Shelf used at most 100 MB;
+- that the container ends with code 1 when either process is killed or the config is missing or unsafe, and with code 0 within 10 s of `docker stop`.
+
+It needs Docker, and a network: the sign-in link comes from Tailscale's servers, so the job fails if they are down. Nobody opens the link. What follows the sign-in is covered by `check-init.sh` and by the on-server checks in [install.md](install.md#7-check-it-on-the-server). Without Docker the script still checks the template, the sample config and the Dockerfile, then fails.
 
 ## Changing the gates
 
-`.github/workflows/ci.yml`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a change to them needs the author's review, not just a green run. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal.
+`.github/workflows/ci.yml`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `deploy/Dockerfile` (its digests and checksums are pins), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a change to them needs the author's review, not just a green run. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal.
 
 ### Bumping a dependency
 
@@ -83,6 +107,10 @@ A new version of a module already in `pins.txt` changes only `go.mod`, `go.sum` 
 3. Run `deploy/ci/check-lint-gates.sh` and `govulncheck ./...`.
 
 A go-toml upgrade also amends the TOML parser ADR (`_bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md`), which pins the version. A new module needs its own ADR (INV-15) and an entry in the depguard allow list, which changes `.golangci.yml` and so its hash.
+
+### Bumping Tailscale
+
+`deploy/Dockerfile` pins the version and the SHA-256 of the archive, as published next to it. Change both, and the version in the architecture's stack table. Then compare `serve.go`'s header code with the stand-in (stand-in ADR), and check two things the design rests on: `tailscaled` still forwards unhandled tailnet ports to `127.0.0.1` only (threat S1), and the commands and output that `deploy/init.sh` reads are the same.
 
 ## Known gaps
 

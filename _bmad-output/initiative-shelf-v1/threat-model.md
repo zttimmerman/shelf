@@ -1,10 +1,10 @@
 ---
 title: "Shelf — Threat Model (design-time)"
 template: security-review
-version: 1.4.2
+version: 1.4.3
 status: draft
 created: "2026-12-05"
-updated: "2026-12-23"
+updated: "2026-12-25"
 methods: [STRIDE]
 ---
 
@@ -117,7 +117,7 @@ Status for every row: **unverified** (design-time). "Check" is what turns it int
 
 | # | Threat | Planned control | Invariant | Check |
 |---|---|---|---|---|
-| S1 | Forged Tailscale identity headers sent directly to Shelf, for example from another container. **The main sign-in risk in v1.** | Listen on localhost only, behind Tailscale Serve; trust headers only from configured proxy addresses and strip them otherwise | INV-10 | Integration tests: header from an untrusted IP is ignored; the port is unreachable from another container |
+| S1 | Forged Tailscale identity headers sent directly to Shelf, for example from another container, or from a tailnet device through `tailscaled`, which in userspace mode forwards every port that Serve does not handle to `127.0.0.1`. **The main sign-in risk in v1.** | Listen on loopback only, behind Tailscale Serve, and at `127.0.0.2`, where `tailscaled` never forwards; trust headers only from configured proxy addresses and strip them otherwise; recommend a tailnet policy that allows only ports 443 and 8443 | INV-10 | Integration tests: header from an untrusted IP is ignored; the ports are unreachable from another container and on `127.0.0.1` (`check-image.sh`) |
 | S2 | *Post-v1.* OIDC login CSRF or code injection | `state` + `nonce` + PKCE S256, single use | INV-09 | Negative test matrix |
 | S3 | *Post-v1.* Forged or confused ID token (alg `none`, HS256 with public key, wrong `aud`) | go-oidc verifier, alg allowlist, `aud` = our client ID | INV-09 | Negative test matrix |
 | S4 | Session fixation | New session ID on login; pre-session cookie discarded | INV-08 | Test: session ID changes across login |
