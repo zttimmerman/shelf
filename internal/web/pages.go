@@ -1,9 +1,11 @@
 package web
 
 import (
+	"errors"
 	"net/http"
-	"net/url"
 
+	"github.com/zttimmerman/shelf/internal/fsroot"
+	"github.com/zttimmerman/shelf/internal/reqlog"
 	assets "github.com/zttimmerman/shelf/web"
 )
 
@@ -12,16 +14,38 @@ func (a *auth) home(w http.ResponseWriter, r *http.Request) {
 	login := current(r).Login
 	data := assets.HomeData{Login: login}
 	for _, f := range a.grants.Folders(login) {
-		// PathEscape, because html/template leaves ? and # in a path alone.
-		data.Folders = append(data.Folders, assets.FolderLink{Name: f, Path: "/browse/" + url.PathEscape(f)})
+		data.Folders = append(data.Folders, assets.FolderLink{Name: f, Path: browsePath(f, ".")})
 	}
 	a.page(w, r, assets.PageHome, data)
 }
 
-// folder shows a folder's page. The authorizer has checked that the account
-// may view it. Story 1.8 adds the listing.
-func (a *auth) folder(w http.ResponseWriter, r *http.Request) {
-	a.page(w, r, assets.PageFolder, assets.FolderData{Name: r.PathValue("folder")})
+// folder lists the folder's top directory. The authorizer has checked that the
+// account may view the folder.
+func (a *auth) folder(w http.ResponseWriter, r *http.Request) { a.list(w, r, ".") }
+
+// subfolder lists a directory below the top. Its path is refused as it came if
+// it breaks a rule (INV-04); "" and "." would be the top again. The rules apply
+// after HTTP's one decode, so 2024%2Ftrip is 2024/trip.
+func (a *auth) subfolder(w http.ResponseWriter, r *http.Request) {
+	p := r.PathValue("path")
+	if p == "." || !fsroot.ValidPath(p) {
+		reqlog.Error(w, r, http.StatusNotFound)
+		return
+	}
+	a.list(w, r, p)
+}
+
+func (a *auth) list(w http.ResponseWriter, r *http.Request, p string) {
+	folder := r.PathValue("folder")
+	entries, err := a.folders.List(folder, p)
+	switch {
+	case errors.Is(err, fsroot.ErrNotFound):
+		reqlog.Error(w, r, http.StatusNotFound)
+	case err != nil:
+		a.fail(w, r, "listing failed", err)
+	default:
+		a.page(w, r, assets.PageFolder, folderData(folder, p, orderOf(r), entries))
+	}
 }
 
 func (a *auth) page(w http.ResponseWriter, r *http.Request, name string, data any) {

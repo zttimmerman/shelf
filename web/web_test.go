@@ -23,8 +23,15 @@ var samples = map[string][]any{
 		HomeData{Login: "alice@example.com"},
 		HomeData{Login: evil, Folders: []FolderLink{{Name: "media", Path: "/browse/media"}, {Name: evil, Path: "/browse/" + evil}, {Name: evil, Path: "javascript:alert(1)"}}},
 	},
-	PageFolder: {FolderData{Name: "media"}, FolderData{Name: evil}},
-	PageError:  {ErrorData{Status: "Not Found", RequestID: "ABC"}, ErrorData{Status: evil, RequestID: evil}},
+	PageFolder: {FolderData{Name: "media"}, FolderData{
+		Name: evil, Path: evil, Up: "/browse/" + evil,
+		Columns: []Column{{Name: evil, Path: "javascript:alert(1)", Sorted: evil}, {Name: evil}},
+		Entries: []Entry{
+			{Name: evil, Path: "/browse/" + evil, Kind: evil, Size: evil, Time: evil, TimeText: evil},
+			{Name: evil, Path: "javascript:alert(1)"}, {Name: `<img src=x onerror=alert(1)>.jpg`},
+		},
+	}},
+	PageError: {ErrorData{Status: "Not Found", RequestID: "ABC"}, ErrorData{Status: evil, RequestID: evil}},
 }
 
 const evil = `"'></title><script>alert(1)</script><p onclick=x`
@@ -56,6 +63,7 @@ func TestEveryPagePassesPageCheck(t *testing.T) {
 			for _, want := range []string{
 				`<link rel="stylesheet" href="/static/shelf.css">`,
 				`<script src="/static/htmx.min.js"></script>`,
+				`<script src="/static/shelf.js" defer></script>`,
 			} {
 				if !strings.Contains(html, want) {
 					t.Errorf("page %s lacks %s", name, want)
@@ -70,7 +78,7 @@ func TestEveryPagePassesPageCheck(t *testing.T) {
 
 // TestRenderPageFails wants an error and nothing sent.
 func TestRenderPageFails(t *testing.T) {
-	for name, data := range map[string]any{"no-such-page": nil, PageHome: FolderData{Name: "x"}} {
+	for name, data := range map[string]any{"no-such-page": nil, PageHome: ErrorData{}} {
 		rec := httptest.NewRecorder()
 		if err := RenderPage(rec, http.StatusTeapot, name, data); err == nil {
 			t.Errorf("RenderPage of %s returned no error", name)
@@ -85,6 +93,7 @@ func TestStaticHandler(t *testing.T) {
 	h := StaticHandler()
 	js, _ := staticFS.ReadFile("static/htmx.min.js")
 	css, _ := staticFS.ReadFile("static/shelf.css")
+	own, _ := staticFS.ReadFile("static/shelf.js")
 
 	ok := []struct {
 		method, path, ctype string
@@ -92,6 +101,7 @@ func TestStaticHandler(t *testing.T) {
 	}{
 		{http.MethodGet, "/static/htmx.min.js", "text/javascript; charset=utf-8", js},
 		{http.MethodGet, "/static/shelf.css", "text/css; charset=utf-8", css},
+		{http.MethodGet, "/static/shelf.js", "text/javascript; charset=utf-8", own},
 		{http.MethodHead, "/static/htmx.min.js", "text/javascript; charset=utf-8", nil},
 	}
 	for _, c := range ok {
@@ -150,8 +160,8 @@ func TestStaticHandler(t *testing.T) {
 }
 
 func TestStaticTypesCoverEveryEmbeddedFile(t *testing.T) {
-	if len(staticFiles) < 2 {
-		t.Fatalf("expected htmx.min.js and shelf.css, got %d static files", len(staticFiles))
+	if len(staticFiles) < 3 {
+		t.Fatalf("expected htmx.min.js, shelf.js and shelf.css, got %d static files", len(staticFiles))
 	}
 	for name, f := range staticFiles {
 		if f.contentType == "" {

@@ -1,0 +1,13 @@
+// lint-gate: target=internal/fsroot/landlock_syscall.go expect=forbidigo match=INV-02 exec: no process execution through syscall
+// INV-02: even the Landlock syscall file may not call Exec. The methods are what the package needs to compile.
+package fsroot
+
+import "syscall"
+
+type linuxLandlock struct{}
+
+func (linuxLandlock) abi() (int, syscall.Errno)                  { return 0, 0 }
+func (linuxLandlock) createRuleset(uint64) (int, syscall.Errno)  { return 0, 0 }
+func (linuxLandlock) addRule(int, uint64, int32) syscall.Errno   { return 0 }
+func (linuxLandlock) noNewPrivs() syscall.Errno                  { return 0 }
+func (linuxLandlock) restrictSelf(int) syscall.Errno             { _ = syscall.Exec("/bin/true", nil, nil); return 0 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # check-lint-gates.sh proves that each lint gate in .golangci.yml fails when it
 # should, and checks what lint alone cannot see: the gate-config pin, the
-# dependency pins (deploy/ci/pins.txt), and the repo tree (files, directives,
+# pin on the one file with raw syscalls, the dependency pins
+# (deploy/ci/pins.txt), and the repo tree (files, directives,
 # imports and suppressions that build tags or odd paths would hide from lint).
 # docs/ci-gates.md lists every check. Changes to this script, its fixtures,
 # pins.txt or .golangci.yml need the author's review.
@@ -39,7 +40,13 @@ fails=0
 
 # SHA-256 of .golangci.yml. Every rule, exclusion and setting in it is a gate,
 # so any edit must update this hash, and that change needs the author's review.
-golangci_sha256=9c738c6c83f6b3a604332ba6ac881601d2fd35bd1e08ce8d8796bbb524a0b71e
+golangci_sha256=95cbde635908a0e414f975cd40d955d5bb282d57b23c796c979b14cc521c2b05
+
+# The one file that may import unsafe and make raw syscalls (Landlock ADR), and
+# its SHA-256. Lint's exclusions for it go by path, so this hash is what keeps
+# other code out of it: any edit must update it, and needs the author's review.
+raw_syscall_file=internal/fsroot/landlock_syscall.go
+raw_syscall_sha256=ade3a2ed87173d1fa036fb72ab2f442da5a5f21f9696eae257f5a00de02e085d
 
 # Directories holding a separate Go module, which the Shelf module cannot
 # import (go.mod allows no replace). Their files are skipped by the tree
@@ -59,6 +66,7 @@ standin=deploy/dev/standin
 build_tag_allow=()
 
 # Imports banned in every file, whatever its build tags or file name suffix.
+# Only raw_syscall_file may import unsafe.
 banned_imports=(os/exec plugin unsafe net/http/cgi go/build go/importer text/template)
 
 # Known GOOS and GOARCH values (go/build's syslist). A file name suffix with any
@@ -311,6 +319,18 @@ tree_check() {
 	done
 	[[ $nongo -eq 1 ]] || ok "tree: no assembly, object, C, Fortran or SWIG files"
 
+	# Whatever directory this is, a file at the path that lint excludes must be
+	# the reviewed one.
+	if [[ -f $dir/$raw_syscall_file ]]; then
+		local sum
+		sum=$(sha256sum "$dir/$raw_syscall_file" | cut -d' ' -f1)
+		if [[ $sum == "$raw_syscall_sha256" ]]; then
+			ok "tree: $raw_syscall_file matches its pinned SHA-256"
+		else
+			fail "$raw_syscall_file: SHA-256 is $sum, pinned $raw_syscall_sha256: an edit to the one file with raw syscalls must update raw_syscall_sha256 in deploy/ci/check-lint-gates.sh, and needs the author's review"
+		fi
+	fi
+
 	# Go files that ./... (and so lint) skips but that can still be imported,
 	# or that a file name suffix hides from a linux/amd64 lint.
 	local hidden=0 suffix=0 os arch re_hidden='/(_[^/]*|\.[^/]*|testdata)/'
@@ -405,6 +425,7 @@ tree_check() {
 		fi
 		for b in "${banned_imports[@]}"; do
 			if [[ $path == "$b" ]]; then
+				[[ $b == unsafe && ${loc%:*} == "$raw_syscall_file" ]] && continue
 				fail "$loc: imports $b, banned in every file whatever its build tags"
 				imp_bad=1
 			fi

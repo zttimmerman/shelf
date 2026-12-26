@@ -1,0 +1,8 @@
+// lint-gate: target=internal/fsroot/landlock_syscalls.go expect=depguard match=INV-02: no unsafe, it reaches any function through go:linkname
+// INV-02: a file next to the Landlock syscall file, with a name much like it, may not import unsafe.
+package fsroot
+
+import "unsafe"
+
+// Size is exported so the unused linter does not fire.
+var Size = unsafe.Sizeof(0)

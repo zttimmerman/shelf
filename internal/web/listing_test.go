@@ -1,0 +1,291 @@
+package web
+
+import (
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zttimmerman/shelf/internal/fsroot"
+	"github.com/zttimmerman/shelf/web/pagecheck"
+)
+
+func at(day int) time.Time { return time.Date(2026, 5, day, 13, 4, 5, 0, time.FixedZone("", 3600)) }
+
+// mixed is a directory with every kind of entry, in no useful order.
+var mixed = []fsroot.Entry{
+	{Name: "b.txt", Kind: fsroot.File, Size: 20, ModTime: at(3)},
+	{Name: "zeta", Kind: fsroot.Dir, ModTime: at(1)},
+	{Name: "link", Kind: fsroot.Link},
+	{Name: "B.txt", Kind: fsroot.File, Size: 20, ModTime: at(3)},
+	{Name: "Alpha", Kind: fsroot.Dir, ModTime: at(9)},
+	{Name: "a.txt", Kind: fsroot.File, Size: 1500, ModTime: at(2)},
+	{Name: "C.txt", Kind: fsroot.File, Size: 3, ModTime: at(4)},
+	{Name: "pipe", Kind: fsroot.Other, ModTime: at(5)},
+	{Name: "beta", Kind: fsroot.Dir, ModTime: at(5)},
+}
+
+var rowRe = regexp.MustCompile(`<tr><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td>([^<]*)</td><td>(?:<time datetime="([^"]*)">([^<]*)</time>)?</td></tr>`)
+
+// rows returns the listing's rows: link, name, kind, size, time and its text.
+func rows(t *testing.T, body string) [][]string {
+	t.Helper()
+	var out [][]string
+	for _, m := range rowRe.FindAllStringSubmatch(body, -1) {
+		for i := range m {
+			m[i] = html.UnescapeString(m[i])
+		}
+		out = append(out, m[1:])
+	}
+	if n := strings.Count(body, "<tr><td>"); n != len(out) {
+		t.Fatalf("%d rows, but %d read:\n%s", n, len(out), body)
+	}
+	if p := pagecheck.Check(body); len(p) > 0 {
+		t.Errorf("page check: %q", p)
+	}
+	return out
+}
+
+func names(rows [][]string) string {
+	var out []string
+	for _, r := range rows {
+		out = append(out, r[1])
+	}
+	return strings.Join(out, " ")
+}
+
+func TestListingRows(t *testing.T) {
+	e := newEnv(t, "")
+	e.files.dirs = map[string][]fsroot.Entry{"media/.": mixed, "media/a/b": mixed, "media/empty": nil}
+	rec := e.do(request{login: alice, path: "/browse/media"})
+	got := rows(t, rec.Body.String())
+	for i, want := range [][]string{
+		{"/browse/media/Alpha", "Alpha", "folder", "", "2026-05-09T12:04:05Z", "2026-05-09 12:04 UTC"},
+		{"/browse/media/beta", "beta", "folder", "", "2026-05-05T12:04:05Z", "2026-05-05 12:04 UTC"},
+		{"/browse/media/zeta", "zeta", "folder", "", "2026-05-01T12:04:05Z", "2026-05-01 12:04 UTC"},
+		{"", "a.txt", "file", "1.5 kB", "2026-05-02T12:04:05Z", "2026-05-02 12:04 UTC"},
+		{"", "B.txt", "file", "20 B", "2026-05-03T12:04:05Z", "2026-05-03 12:04 UTC"},
+		{"", "b.txt", "file", "20 B", "2026-05-03T12:04:05Z", "2026-05-03 12:04 UTC"},
+		{"", "C.txt", "file", "3 B", "2026-05-04T12:04:05Z", "2026-05-04 12:04 UTC"},
+		{"", "link", "link", "", "", ""},
+		{"", "pipe", "other", "", "2026-05-05T12:04:05Z", "2026-05-05 12:04 UTC"},
+	} {
+		if i >= len(got) || !slices.Equal(got[i], want) {
+			t.Fatalf("row %d is not %q:\n%q", i, want, got)
+		}
+	}
+	if len(got) != len(mixed) || strings.Contains(rec.Body.String(), "This folder is empty") || strings.Contains(rec.Body.String(), ">Up<") {
+		t.Errorf("the top of the folder: %s", rec.Body)
+	}
+	// One directory is read, however many subfolders there are (E01-REQ-23).
+	if want := []string{"media/."}; !slices.Equal(e.files.calls, want) {
+		t.Errorf("read %q, want %q", e.files.calls, want)
+	}
+
+	body := e.do(request{login: alice, path: "/browse/media/a/b"}).Body.String()
+	if got := rows(t, body); got[0][0] != "/browse/media/a/b/Alpha" {
+		t.Errorf("a subfolder's subfolder opens %q", got[0][0])
+	}
+	if !strings.Contains(body, `<a class="up" href="/browse/media/a">Up</a>`) || !strings.Contains(body, "<h1>media/a/b</h1>") {
+		t.Errorf("no Up link or heading: %s", body)
+	}
+	// An encoded slash is a slash after the one decode.
+	e.files.calls = nil
+	if rec := e.do(request{login: alice, path: "/browse/media/a%2Fb"}); rec.Code != 200 || rec.Body.String() != body || !slices.Equal(e.files.calls, []string{"media/a/b"}) {
+		t.Errorf("a%%2Fb: %d, read %q", rec.Code, e.files.calls)
+	}
+	body = e.do(request{login: alice, path: "/browse/media/empty"}).Body.String()
+	if len(rows(t, body)) != 0 || !strings.Contains(body, "This folder is empty") || !strings.Contains(body, `href="/browse/media">Up`) {
+		t.Errorf("empty folder: %s", body)
+	}
+}
+
+func TestListingOrder(t *testing.T) {
+	const (
+		up   = "Alpha beta zeta a.txt B.txt b.txt C.txt link pipe"
+		down = "zeta beta Alpha pipe link C.txt b.txt B.txt a.txt"
+	)
+	e := newEnv(t, "")
+	e.files.dirs = map[string][]fsroot.Entry{"media/sub": mixed}
+	cookie := e.signIn(t, alice)
+	for _, c := range []struct {
+		query, want string
+		keep        string // the end of the page's own links
+		sorted      string // the header of the sorted column
+		flip        string // where that header leads
+	}{
+		{"", up, "", "Name ascending", "?sort=name&dir=desc"},
+		{"?sort=name", up, "?sort=name&dir=asc", "Name ascending", "?sort=name&dir=desc"},
+		{"?sort=name&dir=asc", up, "?sort=name&dir=asc", "Name ascending", "?sort=name&dir=desc"},
+		{"?sort=name&dir=desc", down, "?sort=name&dir=desc", "Name descending", "?sort=name&dir=asc"},
+		{"?dir=desc", down, "?sort=name&dir=desc", "Name descending", "?sort=name&dir=asc"},
+		{"?sort=size&dir=asc", "Alpha beta zeta C.txt B.txt b.txt a.txt link pipe", "?sort=size&dir=asc", "Size ascending", "?sort=size&dir=desc"},
+		{"?sort=size&dir=desc", "Alpha beta zeta a.txt B.txt b.txt C.txt link pipe", "?sort=size&dir=desc", "Size descending", "?sort=size&dir=asc"},
+		{"?sort=time&dir=asc", "zeta beta Alpha a.txt B.txt b.txt C.txt pipe link", "?sort=time&dir=asc", "Modified ascending", "?sort=time&dir=desc"},
+		{"?sort=time&dir=desc", "Alpha beta zeta pipe C.txt B.txt b.txt a.txt link", "?sort=time&dir=desc", "Modified descending", "?sort=time&dir=asc"},
+		{"?sort=size&dir=sideways", "Alpha beta zeta C.txt B.txt b.txt a.txt link pipe", "?sort=size&dir=asc", "Size ascending", "?sort=size&dir=desc"},
+		{"?sort=type", up, "", "Name ascending", "?sort=name&dir=desc"},
+		{"?sort=SIZE&dir=DESC", up, "", "Name ascending", "?sort=name&dir=desc"},
+		{"?sort=%22%3E%3Cscript%3E&dir=%00", up, "", "Name ascending", "?sort=name&dir=desc"},
+		{"?sort=%zz;&dir", up, "", "Name ascending", "?sort=name&dir=desc"},
+	} {
+		t.Run(c.query, func(t *testing.T) {
+			rec := e.do(request{login: alice, cookie: cookie, path: "/browse/media/sub" + c.query})
+			body := rec.Body.String()
+			got := rows(t, body)
+			if rec.Code != 200 || names(got) != c.want {
+				t.Fatalf("%d, order %q, want %q", rec.Code, names(got), c.want)
+			}
+			// Subfolders and Up keep the order (E01-REQ-24).
+			for _, r := range got {
+				if r[2] == "folder" && r[0] != "/browse/media/sub/"+r[1]+c.keep {
+					t.Errorf("subfolder link %q, want the end %q", r[0], c.keep)
+				}
+			}
+			if want := `href="` + html.EscapeString("/browse/media"+c.keep) + `">Up`; !strings.Contains(body, want) {
+				t.Errorf("no %s in %s", want, body)
+			}
+			// Each header sorts by its column, and the sorted one flips.
+			name, dir, _ := strings.Cut(c.sorted, " ")
+			for column, key := range map[string]string{"Name": "name", "Size": "size", "Modified": "time"} {
+				aria, to := "", "?sort="+key+"&dir=asc"
+				if column == name {
+					aria, to = ` aria-sort="`+dir+`"`, c.flip
+				}
+				want := `<th scope="col"` + aria + `><a href="` + html.EscapeString("/browse/media/sub"+to) + `">` + column + `</a></th>`
+				if !strings.Contains(body, want) {
+					t.Errorf("no header %s in %s", want, body)
+				}
+			}
+			if strings.Count(body, "aria-sort") != 1 || !strings.Contains(body, `<th scope="col">Type</th>`) {
+				t.Errorf("headers: %s", body)
+			}
+		})
+	}
+}
+
+// TestBadPaths sends the attack corpus as a client would. The answer is 404
+// and fsroot is never asked (INV-04, threat T1).
+func TestBadPaths(t *testing.T) {
+	e := newEnv(t, "")
+	cookie := e.signIn(t, alice)
+	for _, p := range []string{
+		"", "/", "/etc", "/etc/passwd", "a/", "a//b", ".", "./a", "a/.", "a/./b",
+		"..", "../", "../..", "../private", "a/..", "a/../b", "a/../../../etc/passwd",
+		"%2e", "%2e%2e", "%2E%2E", ".%2e", "%2e%2e/", "%2e%2e/%2e%2e/etc/passwd", "a/%2e%2e/b", "%2e%2e%2fprivate", "..%2f..%2fetc", "%2e%2e%5cetc",
+		"%2f", "%2fetc%2fpasswd", "a%2f", "a%2f%2fb",
+		"%00", "a%00", "a%00/b", "..%00", "a%00.jpg",
+		`\`, `..\..\etc`, "%5c", "a%5cb", "..%5c", "..%5c..%5cetc", "C:%5c", "%5c%5cserver%5cshare",
+		"%ff", "a/%ff", "%c0%ae%c0%ae", "%c0%ae%c0%ae/etc/passwd", "..%c0%afetc", "%c1%9c", "%e0%80%ae%e0%80%ae/etc", "%f0%80%80%ae/etc", "%ed%a0%80",
+	} {
+		rec := e.do(request{login: alice, cookie: cookie, path: "/browse/media/" + p})
+		if rec.Code != 404 || rec.Header().Get("Location") != "" {
+			t.Errorf("%q: %d, Location %q", p, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	for _, p := range []string{"/browse/..", "/browse/%2e%2e", "/browse/../etc", "/browse/%2fetc", "/browse/media%2f..%2fprivate", "/browse//etc"} {
+		if rec := e.do(request{login: alice, cookie: cookie, path: p}); rec.Code != 404 {
+			t.Errorf("%q: %d", p, rec.Code)
+		}
+	}
+	if len(e.files.calls) != 0 {
+		t.Errorf("fsroot was asked for %q", e.files.calls)
+	}
+}
+
+// TestLookAlikePaths: these are ordinary names, passed on as they are. They
+// answer 404 unless a directory has exactly that name.
+func TestLookAlikePaths(t *testing.T) {
+	e := newEnv(t, "")
+	e.files.dirs = map[string][]fsroot.Entry{}
+	cookie := e.signIn(t, alice)
+	for sent, name := range map[string]string{
+		"%252e%252e":         "%2e%2e",
+		"%252e%252e%252fetc": "%2e%2e%2fetc",
+		"%252e%252e/etc":     "%2e%2e/etc",
+		"%EF%BC%8E%EF%BC%8E": "．．",
+		"%E2%80%A5/etc":      "‥/etc",
+		"%E2%80%A4%E2%80%A4": "․․",
+		"...":                "...",
+	} {
+		for _, want := range []int{404, 200} {
+			if want == 200 {
+				e.files.dirs["media/"+name] = nil
+			}
+			e.files.calls = nil
+			rec := e.do(request{login: alice, cookie: cookie, path: "/browse/media/" + sent})
+			if rec.Code != want || !slices.Equal(e.files.calls, []string{"media/" + name}) {
+				t.Errorf("%s: %d, asked for %q; want %d and %q", sent, rec.Code, e.files.calls, want, name)
+			}
+		}
+	}
+}
+
+// TestHardNames: every name is shown, escaped, and a folder's link opens
+// exactly that folder (threat I3).
+func TestHardNames(t *testing.T) {
+	e := newEnv(t, "")
+	cookie := e.signIn(t, alice)
+	for _, n := range []string{
+		"plain", "with space", "q?x=1", "hash#1", "per%cent", "%2e%2e", "a&b=c;d", "plus+", "quote'\"", "ünï", "new\nline", "tab\t", ":", "javascript:alert(1)",
+		`<img src=x onerror=alert(1)>.jpg`, "\u202egpj.exe", "...", " ", "~", "*", "@", "$", ",",
+	} {
+		e.files.dirs = map[string][]fsroot.Entry{
+			"media/sub":      {{Name: n, Kind: fsroot.Dir, ModTime: at(1)}, {Name: n, Kind: fsroot.File, ModTime: at(1)}},
+			"media/sub/" + n: {},
+		}
+		body := e.do(request{login: alice, cookie: cookie, path: "/browse/media/sub?sort=time&dir=desc"}).Body.String()
+		got := rows(t, body)
+		if len(got) != 2 || got[0][1] != n || got[1][1] != n || got[1][0] != "" {
+			t.Errorf("%q: rows %q", n, got)
+			continue
+		}
+		e.files.calls = nil
+		rec := e.do(request{login: alice, cookie: cookie, path: got[0][0]})
+		if rec.Code != 200 || !slices.Equal(e.files.calls, []string{"media/sub/" + n}) {
+			t.Errorf("%q: its link %q answers %d and opens %q", n, got[0][0], rec.Code, e.files.calls)
+		}
+		if p := pagecheck.Check(rec.Body.String()); len(p) > 0 {
+			t.Errorf("%q: page check: %q", n, p)
+		}
+	}
+
+	// No address can hold these names, so they have no link.
+	e.files.dirs = map[string][]fsroot.Entry{"media/.": {{Name: "bad\xff<b>", Kind: fsroot.Dir}, {Name: `back\slash`, Kind: fsroot.Dir}}}
+	got := rows(t, e.do(request{login: alice, cookie: cookie, path: "/browse/media"}).Body.String())
+	if len(got) != 2 || got[0][0] != "" || got[0][1] != `back\slash` || got[1][0] != "" || got[1][1] != "bad\uFFFD<b>" {
+		t.Errorf("names with no address: %q", got)
+	}
+}
+
+// TestListingFailure: a fault is a 500, with the cause in the log only.
+func TestListingFailure(t *testing.T) {
+	e := newEnv(t, "")
+	cookie := e.signIn(t, alice)
+	e.files.err = errors.New("openat: permission denied")
+	rec := e.do(request{login: alice, cookie: cookie, path: "/browse/media/secret-name"})
+	id := e.lastID(t)
+	wantErrorPage(t, rec, http.StatusInternalServerError, id)
+	if strings.Contains(rec.Body.String(), "permission") {
+		t.Errorf("the page gives the cause: %s", rec.Body)
+	}
+	if !strings.Contains(e.log.String(), fmt.Sprintf(`"msg":"listing failed","request_id":%q,"error":"openat: permission denied"`, id)) || strings.Contains(e.log.String(), "secret-name") {
+		t.Errorf("want the cause under the request ID, and no path: %s", &e.log)
+	}
+}
+
+func TestSizeText(t *testing.T) {
+	for n, want := range map[int64]string{
+		0: "0 B", 999: "999 B", 1000: "1.0 kB", 1549: "1.5 kB", 999_949: "999.9 kB", 999_950: "1.0 MB", 999_999: "1.0 MB",
+		1_000_000: "1.0 MB", 4_700_000_000: "4.7 GB", 1<<63 - 1: "9.2 EB",
+	} {
+		if got := sizeText(n); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
+	}
+}

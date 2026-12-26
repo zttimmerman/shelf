@@ -17,7 +17,7 @@ You need Docker with Compose 2.17 or later, and ports 443 and 8443 free on your 
 docker compose -f deploy/dev/compose.yaml up --build
 ```
 
-Open `https://localhost`. The files port is `https://localhost:8443`. The stand-in makes a new self-signed certificate at each start, so the browser asks you to accept it, once per port. It opens the home page as `alice@example.com`, with the folders that login may see. A folder's page shows only its name until story 1.8 adds the listing.
+Open `https://localhost`. The files port is `https://localhost:8443`. The stand-in makes a new self-signed certificate at each start, so the browser asks you to accept it, once per port. It opens the home page as `alice@example.com`, with the folders that login may see. Open a folder to see its sample file.
 
 The config and sample folders are mounted read-only from the checkout. Shelf reads the config only when it starts: after you edit it, run `up --build --force-recreate`. Shelf refuses a config that its group can write, so if your umask is 002, run `chmod 0644 deploy/dev/shelf.toml` first. To stop: `docker compose -f deploy/dev/compose.yaml down`.
 

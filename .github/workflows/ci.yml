@@ -61,6 +61,10 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
+      # Random paths and links against fsroot (T1, T2). go test already runs
+      # the seeds.
+      - name: Fuzz the path rules and fsroot
+        run: go test -run '^$' -fuzz '^FuzzList$' -fuzztime 30s ./internal/fsroot
       # The development identity stand-in is a module of its own.
       - name: Stand-in module, go mod tidy -diff
         working-directory: deploy/dev/standin
@@ -156,6 +160,9 @@ jobs:
         run: deploy/ci/check-release-exclusion.sh --self-test
       - name: Check the audit lock between processes
         run: deploy/ci/check-audit-lock.sh bin/shelf
+      # GitHub's kernel has Landlock; the author's server does not.
+      - name: Check Landlock is enforced
+        run: deploy/ci/check-landlock.sh --require bin/shelf
 
   dev-stack:
     runs-on: ubuntu-latest

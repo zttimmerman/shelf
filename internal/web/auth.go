@@ -24,6 +24,7 @@ type auth struct {
 	grants   *authz.Grants
 	sessions *session.Store
 	audit    func(audit.Entry) error
+	folders  Lister
 	log      *slog.Logger
 }
 

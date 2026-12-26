@@ -1,0 +1,4 @@
+// lint-gate: target=deploy/dev/standin/internal/fsroot/landlock_syscall.go expect=standin-check match=an edit to the one file with raw syscalls
+package fsroot
+
+import "unsafe"

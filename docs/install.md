@@ -68,6 +68,10 @@ In Unraid, open **Docker**, click **Add Container** and choose **shelf** under *
 - for each further `[[folder]]`, add a path whose container path is the folder's `path`, such as `/data/photos`. Set its access mode to **Read Only**, unless a rule gives `modify` on it;
 - leave the network on **Bridge**. Never use **Host**, and add no port;
 - leave Unraid's own **Use Tailscale** off. It sets up only one Serve port, resets Serve at each start and needs root;
+- never mount any part of Shelf's appdata as a folder, nor a folder that holds it, such as all of `appdata` or `/mnt/user`. Shelf could then serve its own access rules, its audit log or Tailscale's key, and it cannot catch every such mount:
+  - it refuses to start if a folder is a second mount of exactly `/config` or `/config/state`, from the same path on the server;
+  - it does **not** notice one that comes by another path to the same disk, such as `/mnt/cache/appdata/shelf` or `/mnt/disk1/appdata/shelf` when `/config` is `/mnt/user/appdata/shelf`;
+  - it does **not** notice a mount of a folder above them, or of one below them, such as `/config/tailscale` or `/config/state/audit`;
 - keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges.
 
 Click **Apply**, and turn on **Autostart**.
@@ -124,6 +128,8 @@ Record the results in the Notes of story 1.7 (`_bmad-output/initiative-shelf-v1/
 | Config file (E01-REQ-55) | Command D | `0 0 644`, then two refusals |
 | `/config` (E01-REQ-55) | `ls -A /mnt/user/appdata/shelf` after a restart | `shelf.toml`, `state`, `tailscale` |
 | Memory (E01-REQ-38) | Command E, after 5 idle minutes | 100000 kB or less |
+| Listing time (E01-REQ-28, OKR-5) | See below | `duration_ms` 2000 or less |
+| Sorting (E01-REQ-24) | On your phone, open a folder and tap **Name**, **Size** and **Modified**, each twice. Open a subfolder, then **Up** | The order changes each time, folders stay first, and the order stays when you move |
 | Either process ends (E01-REQ-34) | `docker exec shelf sh -c 'kill -9 $(pidof tailscaled)'`. Start the container again, then the same with `shelf` | The container stops each time |
 | Unraid's own Tailscale (E01-REQ-57) | See below | What you found, with the Unraid version |
 
@@ -146,6 +152,18 @@ docker exec shelf chmod 0666 /config/shelf.toml
 
 # E: Shelf alone; docker stats also counts Tailscale
 docker exec shelf sh -c 'grep VmRSS /proc/$(pidof shelf)/status'
+```
+
+**Listing time (E01-REQ-28).** Open a folder with about 1,000 files in the browser. If you have none, make one in a served folder on the server, and delete it afterwards:
+
+```sh
+mkdir /mnt/user/<share>/shelf-1000 && cd /mnt/user/<share>/shelf-1000 && for i in $(seq 1000); do echo x >file-$i.txt; done
+```
+
+Then read the last request line for a listing below the top of a folder, and note its `duration_ms` in the Notes of story 1.8 (`story-browse-and-sort-a-permitted-folder.md`, next to story 1.7's file). The log holds no path, so open nothing else in between:
+
+```sh
+docker logs shelf 2>&1 | grep '"route":"GET /browse/{folder}/{path...}"' | tail -n 1
 ```
 
 **Unraid's own Tailscale (E01-REQ-57).** The question is whether Unraid's per-container **Use Tailscale** option can serve ports 443 and 8443 to Shelf's listeners, `127.0.0.2:8080` and `127.0.0.2:8443`. If it can, Shelf's image may not need Tailscale at all; that is for the architect to decide. Try it on a second, temporary container with its own copy of the appdata folder (without `tailscale/`), never on the real one. Record whether it starts with the template's Extra Parameters, what `docker exec <name> tailscale serve status` shows, whether a second port survives a restart, and the Unraid version. Then delete that container, its folder and its device in the admin console.
@@ -204,4 +222,4 @@ The container's log holds Shelf's log, a copy of every audit entry, and Tailscal
 - **A signed-in, unlocked device has its account's access.** Lock your devices, and remove a lost one in the admin console.
 - **The audit log can be changed by a compromised Shelf,** because its user owns the files. Keep a copy off the server (see Backups).
 - **Shelf and Tailscale run as the same user,** so a serious bug in Shelf could read Tailscale's state and act as this device on your tailnet. Step 8 does not prevent that; it limits only what may connect to Shelf. If you suspect it, remove the device in the admin console. This is still open, and waits for the E01-REQ-57 finding.
-- **Unraid's kernel has no Landlock,** so Shelf's own path checks and the container are what keep it inside the served folders. Mount only those folders.
+- **Unraid's kernel has no Landlock,** so Shelf's own path checks and the container are what keep it inside the served folders. Mount only those folders. Shelf logs one `landlock unavailable` warning at each start ([config.md](config.md#landlock)).

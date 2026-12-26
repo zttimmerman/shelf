@@ -16,6 +16,7 @@ import (
 
 	"github.com/zttimmerman/shelf/internal/audit"
 	"github.com/zttimmerman/shelf/internal/authz"
+	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	"github.com/zttimmerman/shelf/internal/session"
 	"github.com/zttimmerman/shelf/web/pagecheck"
@@ -84,6 +85,26 @@ type env struct {
 	log      bytes.Buffer
 	entries  []audit.Entry
 	auditErr error
+	files    fakeLister
+}
+
+// fakeLister lists what it is given and notes every call.
+type fakeLister struct {
+	dirs  map[string][]fsroot.Entry // by folder and path, as "media/a/b" or "media/."
+	err   error
+	calls []string
+}
+
+func (f *fakeLister) List(folder, path string) ([]fsroot.Entry, error) {
+	f.calls = append(f.calls, folder+"/"+path)
+	list, ok := f.dirs[folder+"/"+path]
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case !ok && path != ".": // every top is there
+		return nil, fsroot.ErrNotFound
+	}
+	return slices.Clone(list), nil
 }
 
 func newEnv(t *testing.T, extra string, routes ...authz.Route) *env {
@@ -92,7 +113,7 @@ func newEnv(t *testing.T, extra string, routes ...authz.Route) *env {
 	e.sessions = session.NewStore(func() time.Time { e.reads++; return e.clock })
 	log := reqlog.New(&e.log)
 	c := parse(t, extra+rules)
-	o := Options{Config: c, Sessions: e.sessions, Log: log, Audit: func(x audit.Entry) error {
+	o := Options{Config: c, Sessions: e.sessions, Folders: &e.files, Log: log, Audit: func(x audit.Entry) error {
 		if e.auditErr != nil {
 			return e.auditErr
 		}
@@ -430,9 +451,14 @@ func TestHomeListsPermittedFolders(t *testing.T) {
 // TestHiddenFolderLooksMissing: the answers differ in the request ID only.
 func TestHiddenFolderLooksMissing(t *testing.T) {
 	e := newEnv(t, "")
+	e.files.dirs = map[string][]fsroot.Entry{"private/sub": {{Name: "secret", Kind: fsroot.File}}}
 	cookie := e.signIn(t, bob)
 	var answers []string
-	for _, path := range []string{"/browse/private", "/browse/undefined", "/browse/a%2Fb", "/browse/Media", "/none"} {
+	for _, path := range []string{
+		"/browse/private", "/browse/undefined", "/browse/a%2Fb", "/browse/Media", "/none",
+		"/browse/private/sub", "/browse/private/none", "/browse/private/%ff", "/browse/undefined/sub", // not bob's
+		"/browse/media/none", "/browse/media/%ff", "/browse/media/", "/browse/media/a/../b", // bob's folder
+	} {
 		rec := e.do(request{login: bob, cookie: cookie, path: path})
 		id := e.lastID(t)
 		wantErrorPage(t, rec, 404, id)
@@ -446,6 +472,9 @@ func TestHiddenFolderLooksMissing(t *testing.T) {
 		if a != answers[0] {
 			t.Errorf("answers differ:\n%s\n%s", answers[0], a)
 		}
+	}
+	if want := []string{"media/none"}; !slices.Equal(e.files.calls, want) {
+		t.Errorf("fsroot was asked for %q, want %q", e.files.calls, want)
 	}
 }
 
@@ -552,16 +581,18 @@ func TestChangeNeedsSessionToken(t *testing.T) {
 
 // routeSamples is a request that alice may make for every registered route.
 var routeSamples = map[string]string{
-	"GET /{$}":             "/",
-	"GET /browse/{folder}": "/browse/media",
-	"GET /healthz":         "/healthz",
-	"GET /static/{name}":   "/static/shelf.css",
+	"GET /{$}":                       "/",
+	"GET /browse/{folder}":           "/browse/media",
+	"GET /browse/{folder}/{path...}": "/browse/media/sub",
+	"GET /healthz":                   "/healthz",
+	"GET /static/{name}":             "/static/shelf.css",
 }
 
 // TestEveryRoutePassesPageCheck requests every route. HTML that does not come
 // from web.RenderPage fails the page check (INV-06).
 func TestEveryRoutePassesPageCheck(t *testing.T) {
 	e := newEnv(t, "")
+	e.files.dirs = map[string][]fsroot.Entry{"media/sub": {{Name: "x", Kind: fsroot.Dir}}}
 	pages := 0
 	for _, r := range Routes(Options{Config: parse(t, rules)}).Routes() {
 		key := r.Method + " " + r.Pattern
@@ -582,8 +613,8 @@ func TestEveryRoutePassesPageCheck(t *testing.T) {
 			}
 		}
 	}
-	if pages < 2 {
-		t.Errorf("%d HTML pages checked, want the home and folder pages at least", pages)
+	if pages < 3 {
+		t.Errorf("%d HTML pages checked, want the home, folder and subfolder pages at least", pages)
 	}
 }
 
@@ -594,7 +625,7 @@ func TestNoSecretsAfterSignIn(t *testing.T) {
 	w := audit.Open(t.TempDir(), log)
 	defer func() { _ = w.Close() }()
 	store := session.NewStore(time.Now)
-	h, err := Handler(Options{Config: parse(t, rules), Sessions: store, Audit: w.Write, Log: log})
+	h, err := Handler(Options{Config: parse(t, rules), Sessions: store, Audit: w.Write, Folders: &fakeLister{}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zttimmerman/shelf/internal/audit"
+	"github.com/zttimmerman/shelf/internal/authz"
 	"github.com/zttimmerman/shelf/internal/config"
 	"github.com/zttimmerman/shelf/internal/content"
 	"github.com/zttimmerman/shelf/internal/fsroot"
@@ -37,11 +38,21 @@ var errRefused = errors.New("refused to start")
 // loader returns the config, with warnings.
 type loader func() (*config.Config, []config.Problem, error)
 
+// paths are the files Shelf keeps for itself, which no folder may hold.
+type paths struct {
+	config string // the config file
+	state  string // the directory for Shelf's own files; it may not exist
+}
+
 // run starts Shelf and serves until ctx ends. Everything is checked before
-// either listener opens. stateDir holds Shelf's own files; run starts without
-// it, but then audits to stdout only. ready, if not nil, gets the listeners'
+// either listener opens. Without the state directory it starts too, but then
+// audits to stdout only. restrict confines the process to the open folders and
+// its own files, for good (fsroot.Roots.Restrict); it logs why it fails. Every
+// file Shelf needs outside them must be open by then. One read comes later: Go's
+// first Listen reads /proc/sys/net/core/somaxconn. Landlock refuses it, and Go
+// falls back to a backlog of 128. ready, if not nil, gets the listeners'
 // addresses. run logs every error it returns.
-func run(ctx context.Context, log *slog.Logger, load loader, stateDir string, ready func(app, files net.Addr)) error {
+func run(ctx context.Context, log *slog.Logger, load loader, at paths, restrict func(*fsroot.Roots) error, ready func(app, files net.Addr)) error {
 	cfg, warnings, err := load()
 	if err != nil {
 		var ce *config.Error
@@ -58,33 +69,37 @@ func run(ctx context.Context, log *slog.Logger, load loader, stateDir string, re
 		logProblem(log, slog.LevelWarn, "config warning", p)
 	}
 
-	missing := false
-	for i, f := range cfg.Folders {
-		if err := fsroot.Check(f.Path); err != nil {
-			missing = true
-			logProblem(log, slog.LevelError, "config refused", config.Problem{
-				Key:     "folder.path",
-				Message: "folder " + strconv.Itoa(i+1) + ": cannot open the directory: " + err.Error(),
-			})
+	roots, problems := fsroot.Open(at.config, at.state, folders(cfg))
+	for _, p := range problems {
+		out := config.Problem{Message: p.Message}
+		if p.Folder >= 0 {
+			out.Key, out.Message = "folder.path", "folder "+strconv.Itoa(p.Folder+1)+": "+p.Message
 		}
+		logProblem(log, slog.LevelError, "config refused", out)
 	}
-	if missing {
+	if len(problems) > 0 {
 		return errRefused
 	}
+	defer func() { _ = roots.Close() }() // only read from
 
 	// Closed when run returns, after both listeners have stopped, so no entry
 	// is written without the lock.
-	auditLog := audit.Open(stateDir, log)
+	auditLog := audit.Open(at.state, log)
 	defer func() {
 		if err := auditLog.Close(); err != nil {
 			log.Warn("audit file not closed cleanly", "error", err.Error())
 		}
 	}()
 
+	if err := restrict(roots); err != nil {
+		return errRefused
+	}
+
 	appHandler, err := web.Handler(web.Options{
 		Config:   cfg,
 		Sessions: session.NewStore(time.Now),
 		Audit:    auditLog.Write,
+		Folders:  roots,
 		Log:      log,
 	})
 	if err != nil {
@@ -142,6 +157,17 @@ func run(ctx context.Context, log *slog.Logger, load loader, stateDir string, re
 	}
 	wg.Wait()
 	return result
+}
+
+// folders are the config's folders. Landlock lets Shelf change one only if a
+// rule lets some group modify it and Shelf is not read-only.
+func folders(cfg *config.Config) []fsroot.Folder {
+	grants := authz.NewGrants(cfg)
+	out := make([]fsroot.Folder, len(cfg.Folders))
+	for i, f := range cfg.Folders {
+		out[i] = fsroot.Folder{Name: f.Name, Path: f.Path, Writable: grants.Modifiable(f.Name) && !cfg.ReadOnly}
+	}
+	return out
 }
 
 // logProblem logs one config problem on one line. It holds no config values.
