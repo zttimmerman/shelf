@@ -24,6 +24,11 @@ func TestGrants(t *testing.T) {
 			{Group: "admins", Folder: "media", Access: config.View},
 		},
 	})
+	for _, f := range []string{"media", "private", "photos", "nobody", "undefined", ""} {
+		if got, want := g.Modifiable(f), f == "media" || f == "photos"; got != want {
+			t.Errorf("Modifiable(%q) = %v", f, got)
+		}
+	}
 	for _, c := range []struct {
 		login        string
 		listed       bool

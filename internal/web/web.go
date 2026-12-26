@@ -20,12 +20,13 @@ type Options struct {
 	Config   *config.Config
 	Sessions *session.Store
 	Audit    func(audit.Entry) error // an error means nothing was recorded
+	Folders  Lister
 	Log      *slog.Logger
 }
 
 // Routes returns the app listener's route registry.
 func Routes(o Options) *authz.Registry {
-	a := &auth{grants: authz.NewGrants(o.Config), sessions: o.Sessions, audit: o.Audit, log: o.Log}
+	a := &auth{grants: authz.NewGrants(o.Config), sessions: o.Sessions, audit: o.Audit, folders: o.Folders, log: o.Log}
 	g := authz.NewApp(authz.Options{
 		ReadOnly:  o.Config.ReadOnly,
 		Authorize: a.authorize,
@@ -33,6 +34,7 @@ func Routes(o Options) *authz.Registry {
 	})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/{$}", Access: authz.SignedIn, Handler: http.HandlerFunc(a.home)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}", Access: authz.View, Handler: http.HandlerFunc(a.folder)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}/{path...}", Access: authz.View, Handler: http.HandlerFunc(a.subfolder)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/healthz", Access: authz.Public, Handler: http.HandlerFunc(healthz)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: assets.StaticPrefix + "{name}", Access: authz.Public, Handler: assets.StaticHandler()})
 	return g

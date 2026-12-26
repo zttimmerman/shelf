@@ -57,12 +57,34 @@ Sessions are in memory only, so a restart ends them all (AD-5). The cookie is `_
 
 A change request needs exactly one `Origin` header equal to the app origin, port included, and exactly one `X-CSRF-Token` header holding the session's token. Anything else gets 403 and the handler does not run. A form field never carries the token. htmx sends the header with `hx-headers`. The token is made with the session, so a request that starts a new session is refused as a change.
 
+## Listings
+
+A listing reads one directory, through `internal/fsroot`, on each request. It shows each entry's name, type, size and modified time. Subfolders link to their own page, and **Up** leads to the parent directory. File names are not links yet. Times are in UTC until `/static/shelf.js` turns them into the viewer's local time.
+
+**Order.** `?sort=` is `name`, `size` or `time`, and `&dir=` is `asc` or `desc`. A missing or unknown value is the default: by name, ascending. The links on a page keep the order that its address asks for.
+
+- Folders come before everything else in every order.
+- Names are compared without case, then byte by byte.
+- Folders have no size, so sorted by size they stay in name order.
+- An entry without a size or a time comes last in its group, in both directions.
+
+**Paths (INV-04).** A path is what is left after HTTP's one decode. It must be valid UTF-8 and relative, with no NUL, no backslash and no empty, `.` or `..` element. Anything else gets 404 before `fsroot` is called; Shelf never cleans a path into a good one. So an address with a trailing slash gets 404. Because the one decode comes first, an encoded slash is a slash: `/browse/media/2024%2Ftrip` shows the same listing as `/browse/media/2024/trip`, which is the form Shelf's own links use.
+
+Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary file names on Linux. `fsroot` is asked for them, and they answer 404 unless a directory has exactly that name.
+
+**Links.** Shelf follows a symbolic link that stays inside its named folder, and shows its target's type, size and time. It never follows one that leads out, dangles or has an absolute target, not even an absolute target inside the folder: these are listed as `link`, with nothing about the target, and opening one gives 404.
+
+**Names with no address.** A name that is not valid UTF-8, or that holds a backslash, is listed without a link.
+
+**Errors.** A bad path, a missing directory, a file, a link that leads out and a folder the account may not see all get the same 404 (threats I1, I5). A directory the server cannot read, because of its permissions or a disk error, gets 500. The log then holds the cause under the request ID, without the path.
+
 ## Routes
 
 | Listener | Method | Pattern | Access | Change |
 |---|---|---|---|---|
 | app | GET | `/{$}`: the home page, which lists the account's folders | `signed-in` | no |
-| app | GET | `/browse/{folder}`: the folder's page. The listing comes with story 1.8 | `view` | no |
+| app | GET | `/browse/{folder}`: the [listing](#listings) of the folder's top directory | `view` | no |
+| app | GET | `/browse/{folder}/{path...}`: the listing of a directory below it | `view` | no |
 | app | GET | `/healthz` | `public` | no |
 | app | GET | `/static/{name}` | `public` | no |
 

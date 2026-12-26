@@ -9,6 +9,7 @@
 #   - alice signs in and sees exactly her folders, with one audit line in the
 #     file and one on stdout; an unlisted login gets 403 and one refusal line
 #     (E01-REQ-13, E01-REQ-14, E01-REQ-21);
+#   - alice's folders list their sample files (E01-REQ-23), in the same session;
 #   - with --local, nothing answers on 127.0.0.1, where tailscaled forwards
 #     tailnet connections in production;
 #   - a client on another address gets "connection refused" from Shelf's app
@@ -122,16 +123,34 @@ want_no_errors() {
 	fi
 }
 
-# want_home CURL... URL: alice's home page, with exactly her folders.
+# want_home CURL... URL: alice's home page, with exactly her folders. It keeps
+# her session cookie for want_listing.
 want_home() {
 	local body links
-	body=$("$@" -w '\nstatus %{http_code}\n' 2>&1)
+	body=$("$@" -c "$work/cookies" -w '\nstatus %{http_code}\n' 2>&1)
 	links=$(grep -oE '"/browse/[^"]*"' <<<"$body" | tr '\n' ' ')
 	if [[ $body == *$'\nstatus 200' && $links == '"/browse/photos" "/browse/documents" ' ]]; then
 		ok "alice signs in and sees exactly photos and documents"
 	else
 		fail "alice's home page is wrong, with links ${links:-none}: $body"
 	fi
+}
+
+# want_listing CURL... ORIGIN: alice's folders list the sample files, with their
+# sizes. It is her want_home session, so it adds no audit line.
+want_listing() {
+	local origin=${*: -1} folder file body size
+	for file in photos/gradient.png documents/welcome.txt; do
+		folder=${file%%/*}
+		body=$("${@:1:$#-1}" -b "$work/cookies" -w '\nstatus %{http_code}\n' "$origin/browse/$folder?sort=time&dir=desc" 2>&1)
+		size=$(stat -c %s "$repo/deploy/dev/sample/$file")
+		if [[ $size -ge 1000 ]]; then size=$(awk -v n="$size" 'BEGIN { printf "%.1f k", n / 1000 }'); else size+=" "; fi
+		if [[ $body == *$'\nstatus 200' && $body == *"<td>${file#*/}</td><td>file</td><td>${size}B</td>"* ]]; then
+			ok "alice's listing of $folder shows ${file#*/}"
+		else
+			fail "alice's listing of $folder lacks ${file#*/} with its size: $body"
+		fi
+	done
 }
 
 # want_audit WHEN SIGNED_IN REFUSED: the audit lines so far, in the file and on
@@ -195,7 +214,8 @@ with_docker() {
 	fi
 
 	want_home curl "${curl_args[@]}" https://localhost/
-	want_audit "after alice's request" 1 0
+	want_listing curl "${curl_args[@]}" https://localhost
+	want_audit "after alice's requests" 1 0
 	if ! STANDIN_LOGIN=mallory@example.com STANDIN_NAME=Mallory "${compose[@]}" up --detach --no-deps standin >"$work/up.log" 2>&1 ||
 		! wait_ready curl "${curl_args[@]}" https://localhost/healthz; then
 		fail "the stand-in did not start again as mallory: $(cat "$work/up.log")"
@@ -295,7 +315,8 @@ locally() {
 	want_status "Shelf's app listener on 127.0.0.2 (control)" 200 curl "${curl_args[@]}" http://127.0.0.2:8080/healthz
 
 	want_home "${own[@]}" "https://localhost:$port/"
-	want_audit "after alice's request" 1 0
+	want_listing "${own[@]}" "https://localhost:$port"
+	want_audit "after alice's requests" 1 0
 	kill "${pids[1]}" && wait "${pids[1]}" 2>/dev/null
 	start_standin mallory@example.com
 	if ! wait_ready "${own[@]}" "https://localhost:$port/healthz"; then

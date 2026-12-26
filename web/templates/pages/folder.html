@@ -1,5 +1,15 @@
-{{define "title"}}{{.Name}} – Shelf{{end}}
+{{define "title"}}{{.Name}}{{with .Path}}/{{.}}{{end}} – Shelf{{end}}
 {{define "content"}}<main>
 <p><a href="/">Home</a></p>
-<h1>{{.Name}}</h1>
-</main>{{end}}
+<h1>{{.Name}}{{with .Path}}/{{.}}{{end}}</h1>
+{{with .Up}}<p><a class="up" href="{{.}}">Up</a></p>
+{{end}}<table class="listing">
+<thead><tr>
+{{range .Columns}}<th scope="col"{{with .Sorted}} aria-sort="{{.}}"{{end}}>{{if .Path}}<a href="{{.Path}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th>
+{{end}}</tr></thead>
+<tbody>
+{{range .Entries}}<tr><td>{{if .Path}}<a href="{{.Path}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td>{{.Kind}}</td><td>{{.Size}}</td><td>{{if .Time}}<time datetime="{{.Time}}">{{.TimeText}}</time>{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{if not .Entries}}<p>This folder is empty.</p>
+{{end}}</main>{{end}}

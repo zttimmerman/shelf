@@ -6,11 +6,11 @@ After a merge to `main`, once `gates` has passed, the `publish` job builds the i
 
 | Job | What it runs |
 |---|---|
-| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...` |
+| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, and 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder |
 | `lint` | `golangci-lint config verify` and `golangci-lint run`, both with `-c .golangci.yml` |
 | `lint-gates` | `deploy/ci/check-lint-gates.sh` (below) |
 | `vuln` | `govulncheck ./...` |
-| `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)). Then `deploy/ci/check-release-exclusion.sh` on the same binary and `--self-test`, and `deploy/ci/check-audit-lock.sh` on it (below) |
+| `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)). Then `deploy/ci/check-release-exclusion.sh` on the same binary and `--self-test`, `deploy/ci/check-audit-lock.sh` and `deploy/ci/check-landlock.sh --require` on it (below) |
 | `dev-stack` | `deploy/ci/check-dev-stack.sh`: the [development stack](dev-stack.md) in Docker (below) |
 | `image` | `deploy/ci/check-init.sh`, then `deploy/ci/check-image.sh`: the production image in Docker (below) |
 
@@ -20,9 +20,11 @@ The workflow pins the Go environment: `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=loca
 
 ## Lint (`.golangci.yml`)
 
-- **depguard**: imports only from the standard library, Shelf and the ADR-approved modules (INV-15). Banned everywhere: `os/exec`, `plugin`, `net/http/cgi`, `go/build`, `go/importer` and `unsafe` (INV-02). go-toml only in `internal/config` itself (E01-REQ-44).
-- **forbidigo**: the INV-01 file-system calls (`os`, `path/filepath`, `io/ioutil` and file-opening helpers such as `zip.OpenReader` and `tls.LoadX509KeyPair`), excluded only in files directly in `internal/fsroot`, `internal/config` and `internal/state`. Never excluded: `http.FileServer` and friends, unix sockets, `template.ParseFiles`/`ParseGlob`, `os.StartProcess`, and every `syscall.*Syscall*`, `Exec`, `ForkExec` and `StartProcess`. All other `syscall` use is banned outside those three packages. INV-06: `text/template` and the `html/template` trusted-content conversions.
+- **depguard**: imports only from the standard library, Shelf and the ADR-approved modules (INV-15). Banned everywhere: `os/exec`, `plugin`, `net/http/cgi`, `go/build`, `go/importer` and `unsafe` (INV-02), except `unsafe` in the Landlock syscall file (below). go-toml only in `internal/config` itself (E01-REQ-44).
+- **forbidigo**: the INV-01 file-system calls (`os`, `path/filepath`, `io/ioutil` and file-opening helpers such as `zip.OpenReader` and `tls.LoadX509KeyPair`), excluded only in files directly in `internal/fsroot`, `internal/config` and `internal/state`. Never excluded: `http.FileServer` and friends, unix sockets, `template.ParseFiles`/`ParseGlob`, `os.StartProcess`, and `syscall.Exec`, `ForkExec` and `StartProcess`. Every `syscall.*Syscall*` is banned everywhere but in the Landlock syscall file. All other `syscall` use is banned outside those three packages. INV-06: `text/template` and the `html/template` trusted-content conversions.
 - **gosec** and **nolintlint**: a `#nosec` must name its rule and give a reason, and a `//nolint` must name its linter and say why.
+
+**The Landlock syscall file.** `internal/fsroot/landlock_syscall.go` is the one file that may import `unsafe` and make raw syscalls, because package `syscall` has no Landlock calls (Landlock ADR). Lint excludes it by path from those two bans only. A raw syscall can start a program, so `check-lint-gates.sh` pins the file's contents by SHA-256.
 
 ## `deploy/ci/check-lint-gates.sh`
 
@@ -32,13 +34,14 @@ It runs every check, prints `ok` or `FAIL` for each, and exits non-zero on any `
 - **Messages**: every forbidigo `msg` and depguard `desc` is distinct, none contains another, and each is the `match=` of a fixture for that linter. A new ban therefore needs a fixture.
 - **Dependency pins** (`deploy/ci/pins.txt`): `go.sum` holds exactly the pinned lines. `go.mod` holds exactly the module line, the pinned `go` line and the pinned requires; a `toolchain`, `godebug`, `replace`, `exclude`, `retract`, `tool` or `ignore` directive fails. `go list -m all` lists only Shelf and the pinned modules, and the depguard allow list is exactly `$gostd`, Shelf and the pinned direct modules.
 - **Repo tree**, over every file git would commit, minus the allowlisted nested modules (the Landlock probe and the identity stand-in):
+  - `internal/fsroot/landlock_syscall.go` matches the SHA-256 recorded in the script;
   - no other nested `go.mod`, no `go.work`, no `vendor/` directory;
   - no assembly, `.syso`, C, C++, Objective-C, Fortran or SWIG files;
   - no `.go` file under a `_*`, `.*` or `testdata` directory, which `./...` skips but code can still import;
   - no file name suffix for a GOOS or GOARCH other than linux/amd64, and no `//go:build` or `// +build` line (the allowlist is empty), so lint sees every file;
   - no `//go:` directive except `//go:embed`: `//go:linkname`, `//go:cgo_*`, `//go:generate`, `//go:debug` and unknown ones fail;
   - no `//line` directive, which could move an issue into an excluded path;
-  - imports read from the source, whatever the build tags: no `os/exec`, `plugin`, `unsafe`, `net/http/cgi`, `go/build`, `go/importer`, `text/template` or `import "C"`, no escaped import path, and no import line outside gofmt form;
+  - imports read from the source, whatever the build tags: no `os/exec`, `plugin`, `unsafe` (but in the Landlock syscall file), `net/http/cgi`, `go/build`, `go/importer`, `text/template` or `import "C"`, no escaped import path, and no import line outside gofmt form;
   - no `//nolint` or `/* nolint */`, in any case, that is bare or names `all`, `forbidigo` or `depguard`.
 - **Stand-in module** (`deploy/dev/standin`): its `go.mod` holds exactly the module line and the pinned `go` line, and it has no `go.sum`, so it can import only the standard library. Its files pass the same repo-tree checks.
 - **Fixtures** (`deploy/ci/lint-fixtures/*.go.txt`): each one is dropped into a copy of the module and must fail its gate, naming the target file, the linter or check, and the expected message. The copy holds every top-level directory with Go code. A lint fixture must make golangci-lint exit 1 with no `typecheck` issue, and the clean copy must pass every check. The script header gives the fixture format.
@@ -71,9 +74,18 @@ It checks the lock on the audit folder ([audit.md](audit.md)) between processes,
 - Two release-built Shelf processes share a state directory. The second must start, log exactly one `ERROR` line, for the step `lock`, and leave the audit folder unchanged. After both stop, a third must start with no error.
 - `flock(1)` holds the lock while `TestLockHeldByAnotherProcess` in `internal/state` writes entries. They must reach stdout only. After the test tells it to let go, the next entry must reach the file. Elsewhere `go test` skips this test, so the script fails unless it ran.
 
+## `deploy/ci/check-landlock.sh`
+
+It checks [Landlock](config.md#landlock) on the kernel it runs on. Landlock binds a process for good, so no ordinary `go test` may apply it:
+
+- The release binary must start, log one line about Landlock, list a folder and write its audit file. The line is `landlock enforced`, or one `landlock unavailable` warning on a kernel without it.
+- Where it is enforced, `TestLandlockEnforced` in `internal/fsroot` runs alone. It restricts itself with the real rules, then makes system calls directly, past `os.Root`. The kernel must refuse each one outside the rules, on threads from before the restriction too. Elsewhere `go test` skips this test, so the script fails unless it ran.
+
+`--require` fails on a kernel without Landlock. CI uses it, because the author's server has none: only CI runs the enforced case.
+
 ## `deploy/ci/check-dev-stack.sh`
 
-With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack. The stack uses the production image, with `/shelf` as its entrypoint.
+With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders and the sample files in them, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack. The stack uses the production image, with `/shelf` as its entrypoint.
 
 `--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It also checks that nothing answers on `127.0.0.1`, where `tailscaled` forwards in production. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
 
@@ -98,7 +110,7 @@ It needs Docker, and a network: the sign-in link comes from Tailscale's servers,
 
 ## Changing the gates
 
-`.github/workflows/ci.yml`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `deploy/Dockerfile` (its digests and checksums are pins), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a change to them needs the author's review, not just a green run. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal.
+`.github/workflows/ci.yml`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `deploy/Dockerfile` (its digests and checksums are pins), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a change to them needs the author's review, not just a green run. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal. In the same way, an edit to `internal/fsroot/landlock_syscall.go` must update `raw_syscall_sha256`.
 
 ### Bumping a dependency
 

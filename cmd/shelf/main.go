@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/zttimmerman/shelf/internal/config"
+	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 )
 
@@ -26,7 +27,9 @@ func main() {
 	load := func() (*config.Config, []config.Problem, error) {
 		return config.Load(*path, os.Geteuid())
 	}
-	if err := run(stopContext(), log, load, stateDir(*path), nil); err != nil {
+	at := paths{config: *path, state: stateDir(*path)}
+	restrict := func(r *fsroot.Roots) error { return r.Restrict(log, at.config, at.state) }
+	if err := run(stopContext(), log, load, at, restrict, nil); err != nil {
 		os.Exit(1) // run has logged why
 	}
 }

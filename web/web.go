@@ -1,5 +1,6 @@
-// Package web holds Shelf's embedded front end: the pinned htmx file and the
-// stylesheet under static/, and the html/template pages under templates/.
+// Package web holds Shelf's embedded front end: the pinned htmx file, the
+// script and the stylesheet under static/, and the html/template pages under
+// templates/.
 //
 // Static files are served by StaticHandler, never by http.FileServer (INV-01).
 // Every app page is the base template plus one page file, rendered with
@@ -153,9 +154,35 @@ type FolderLink struct {
 	Path string
 }
 
-// FolderData is a folder's page.
+// FolderData is the listing of one directory in a folder. Every path in it is
+// already escaped.
 type FolderData struct {
-	Name string
+	Name    string // the folder's
+	Path    string // the directory's, inside the folder; empty at its top
+	Up      string // the parent directory's page; empty at the top
+	Columns []Column
+	Entries []Entry
+}
+
+// Column is a column of the listing. Path is the page sorted by it, or empty if
+// it does not sort. Sorted is "ascending" or "descending" on the column that
+// the page is sorted by.
+type Column struct {
+	Name   string
+	Path   string
+	Sorted string
+}
+
+// Entry is one row of the listing. Path is a folder's page, and is empty for
+// anything that has none. Size, Time and TimeText are empty where Shelf does
+// not know them or does not show them.
+type Entry struct {
+	Name     string
+	Path     string
+	Kind     string
+	Size     string
+	Time     string // RFC 3339, for shelf.js
+	TimeText string
 }
 
 // ErrorData is the error page. It has no place for a detail (INV-14).

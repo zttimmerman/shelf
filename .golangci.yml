@@ -64,8 +64,8 @@ linters:
             - pkg: go/importer
               desc: "INV-02: go/importer runs the go command"
             # unsafe plus //go:linkname gives any function a local name that
-            # no forbidigo pattern matches. Story 8 (Landlock) adds its
-            # package to a reviewed exception.
+            # no forbidigo pattern matches. Excluded only in the one Landlock
+            # syscall file (see linters.exclusions.rules).
             - pkg: unsafe
               desc: "INV-02: no unsafe, it reaches any function through go:linkname"
         # E01-REQ-44: only internal/config imports the TOML parser. The rule
@@ -120,15 +120,17 @@ linters:
         - pattern: '^os\.StartProcess$'
           pkg: '^os$'
           msg: "INV-02 exec: no os.StartProcess"
-        # Never excluded: raw syscalls (any *Syscall*, AllThreadsSyscall
-        # included) can reach execve or any fs call.
-        - pattern: '^syscall\.(.*Syscall.*|Exec|ForkExec|StartProcess)$'
+        # Never excluded, not even in the Landlock syscall file.
+        - pattern: '^syscall\.(Exec|ForkExec|StartProcess)$'
           pkg: '^syscall$'
-          msg: "INV-02 exec: no process execution or raw syscalls"
+          msg: "INV-02 exec: no process execution through syscall"
+        # Raw syscalls (any *Syscall*, AllThreadsSyscall included) can reach
+        # execve or any fs call. Excluded only in the one Landlock syscall file.
+        - pattern: '^syscall\..*Syscall.*$'
+          pkg: '^syscall$'
+          msg: "INV-02 raw: no raw syscalls outside the Landlock syscall file"
         # INV-01 syscall: syscall is a route around os.Root. Excluded only in
-        # internal/fsroot, internal/config and internal/state; a later package
-        # that needs it (story 8, Landlock) joins the exclusion in a reviewed
-        # config change.
+        # internal/fsroot, internal/config and internal/state.
         - pattern: '^syscall\..*$'
           pkg: '^syscall$'
           msg: "INV-01 syscall: use internal/fsroot"
@@ -172,6 +174,17 @@ linters:
         linters:
           - forbidigo
         text: 'forbidden because "INV-01 (fs|syscall):'
+      # INV-02 exception, Landlock ADR: one file makes the Landlock calls, which
+      # need unsafe and raw syscalls. deploy/ci/check-lint-gates.sh pins that
+      # file by SHA-256, so these two rules never cover other code.
+      - path: '^internal/fsroot/landlock_syscall\.go$'
+        linters:
+          - forbidigo
+        text: 'forbidden because "INV-02 raw:'
+      - path: '^internal/fsroot/landlock_syscall\.go$'
+        linters:
+          - depguard
+        text: "from list 'no-exec': INV-02: no unsafe"
       # E01-REQ-44: internal/config itself (no subpackages) may import go-toml.
       - path: '^internal/config/[^/]+\.go$'
         linters:

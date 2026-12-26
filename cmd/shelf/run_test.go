@@ -86,6 +86,22 @@ type running struct {
 	stop       func() error // stops Shelf and returns run's error
 }
 
+// unrestricted stands in for Landlock, which would bind the test process too.
+func unrestricted(*fsroot.Roots) error { return nil }
+
+// dirExists reports whether dir can be opened. Lint bans package os's calls in
+// this package.
+func dirExists(t *testing.T, dir string) bool {
+	t.Helper()
+	other := t.TempDir()
+	r, problems := fsroot.Open(filepath.Join(other, "shelf.toml"), other, []fsroot.Folder{{Path: dir}})
+	if len(problems) > 0 {
+		return false
+	}
+	_ = r.Close()
+	return true
+}
+
 func start(t *testing.T, load loader) *running {
 	t.Helper()
 	return startIn(t, load, t.TempDir())
@@ -96,9 +112,10 @@ func startIn(t *testing.T, load loader, state string) *running {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{log: &syncBuffer{}}
+	at := paths{config: filepath.Join(t.TempDir(), "shelf.toml"), state: state}
 	ready, done := make(chan struct{}), make(chan error, 1)
 	go func() {
-		done <- run(ctx, reqlog.New(r.log), load, state, func(app, files net.Addr) {
+		done <- run(ctx, reqlog.New(r.log), load, at, unrestricted, func(app, files net.Addr) {
 			r.app, r.files = app, files
 			close(ready)
 		})
@@ -233,10 +250,11 @@ func TestRefusesBadConfig(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var log syncBuffer
 			state := t.TempDir()
-			err := run(t.Context(), reqlog.New(&log), parsed(c.toml), state, func(net.Addr, net.Addr) {
+			at := paths{config: filepath.Join(t.TempDir(), "shelf.toml"), state: state}
+			err := run(t.Context(), reqlog.New(&log), parsed(c.toml), at, unrestricted, func(net.Addr, net.Addr) {
 				t.Error("listeners opened")
 			})
-			if fsroot.Check(filepath.Join(state, "audit")) == nil {
+			if dirExists(t, filepath.Join(state, "audit")) {
 				t.Error("a refused start made the audit folder")
 			}
 			if !errors.Is(err, errRefused) {
@@ -250,6 +268,87 @@ func TestRefusesBadConfig(t *testing.T) {
 				t.Errorf("no line and column: %s", &log)
 			}
 		})
+	}
+}
+
+// TestRefusesConfigDirAsFolder: config.Load compares paths as written, so only
+// the opened directory shows that a folder is Shelf's own (INV-01).
+func TestRefusesConfigDirAsFolder(t *testing.T) {
+	config, state := t.TempDir(), t.TempDir()
+	for name, dir := range map[string]string{"config": config, "state": state, "above": filepath.Dir(config)} {
+		var log syncBuffer
+		at := paths{config: filepath.Join(config, "shelf.toml"), state: state}
+		err := run(t.Context(), reqlog.New(&log), parsed(fmt.Sprintf(sample, dir)), at, unrestricted, func(net.Addr, net.Addr) {
+			t.Errorf("%s: listeners opened", name)
+		})
+		l := logLines(t, log.String())
+		if !errors.Is(err, errRefused) || len(l) != 1 || l[0]["level"] != "ERROR" || l[0]["key"] != "folder.path" || strings.Contains(log.String(), dir) {
+			t.Errorf("%s: %v, want one ERROR line for folder.path with no path in it: %s", name, err, &log)
+		}
+	}
+}
+
+// TestRestrictsBeforeListening: Landlock comes after the folders and the audit
+// log are open and before the listeners (E01-REQ-27).
+func TestRestrictsBeforeListening(t *testing.T) {
+	state, media := t.TempDir(), t.TempDir()
+	at := paths{config: filepath.Join(t.TempDir(), "shelf.toml"), state: state}
+	port := 0
+	load := func() (*config.Config, []config.Problem, error) {
+		c, w, err := parsed(fmt.Sprintf(sample, media))()
+		ln, lerr := net.Listen("tcp4", "127.0.0.2:0") // a port that was free just now
+		if lerr != nil {
+			t.Fatal(lerr)
+		}
+		port = ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+		c.AppListenPort = port
+		return c, w, err
+	}
+	var log syncBuffer
+	calls := 0
+	err := run(t.Context(), reqlog.New(&log), load, at, func(r *fsroot.Roots) error {
+		calls++
+		if _, err := r.List("media", "."); err != nil {
+			t.Errorf("the folder is not open yet: %v", err)
+		}
+		if !dirExists(t, filepath.Join(state, "audit")) {
+			t.Error("the audit log is not open yet")
+		}
+		if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.2:%d", port)); err == nil {
+			_ = c.Close()
+			t.Error("Shelf already listens")
+		}
+		return errors.New("half working")
+	}, func(net.Addr, net.Addr) { t.Error("listeners opened after Landlock failed") })
+	if !errors.Is(err, errRefused) || calls != 1 {
+		t.Errorf("run returned %v after %d calls, want errRefused after 1", err, calls)
+	}
+}
+
+func TestWritableFolders(t *testing.T) {
+	const more = `
+[[folder]]
+name = "photos"
+path = "/data/photos"
+
+[[rules]]
+group  = "family"
+folder = "photos"
+access = "view"
+`
+	for prefix, want := range map[string]string{"": "media=true photos=false ", "read_only = true\n": "media=false photos=false "} {
+		c, _, err := parsed(prefix + fmt.Sprintf(sample, "/data/media") + more)()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, f := range folders(c) {
+			got += fmt.Sprintf("%s=%v ", f.Name, f.Writable)
+		}
+		if got != want {
+			t.Errorf("%q: %s, want %s", prefix, got, want)
+		}
 	}
 }
 
@@ -296,8 +395,8 @@ func wantAuditStep(t *testing.T, log, step string) {
 func TestStartOpensAuditFolder(t *testing.T) {
 	state := t.TempDir()
 	r := startIn(t, parsed(fmt.Sprintf(sample, t.TempDir())), state)
-	if err := fsroot.Check(filepath.Join(state, "audit")); err != nil {
-		t.Errorf("audit folder: %v", err)
+	if !dirExists(t, filepath.Join(state, "audit")) {
+		t.Error("no audit folder")
 	}
 	_ = r.stop()
 	wantAuditStep(t, r.log.String(), "")
@@ -311,7 +410,7 @@ func TestStartsWithoutStateDir(t *testing.T) {
 	}
 	_ = r.stop()
 	wantAuditStep(t, r.log.String(), "dir")
-	if fsroot.Check(state) == nil {
+	if dirExists(t, state) {
 		t.Error("Shelf made the state directory")
 	}
 }
@@ -344,7 +443,7 @@ func TestPortTaken(t *testing.T) {
 		return c, w, err
 	}
 	var log syncBuffer
-	if err := run(t.Context(), reqlog.New(&log), load, t.TempDir(), nil); !errors.Is(err, errRefused) {
+	if err := run(t.Context(), reqlog.New(&log), load, paths{config: filepath.Join(t.TempDir(), "shelf.toml"), state: t.TempDir()}, unrestricted, nil); !errors.Is(err, errRefused) {
 		t.Errorf("run returned %v, want errRefused: %s", err, &log)
 	}
 }

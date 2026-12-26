@@ -71,10 +71,12 @@ Keys are lower case, exactly as written here. Any other key, or the same key in 
 | `files_listen_port` | no, 8443 | The port Shelf's files listener opens on `127.0.0.2`. Must differ from `app_listen_port`. In the container leave it at 8443 |
 | `read_only` | no, `false` | `true` removes every route that changes files, whatever the rules allow |
 | `[groups]` | no | Group name to a list of Tailscale logins. Names and logins may not be empty, or have control characters or spaces around them |
-| `[[folder]]` | no | `name`: unique, and used in web addresses: not empty, `.` or `..`, with no `/`, `\`, control characters or spaces around it. `path`: an absolute path to a directory that exists, with no trailing slash, `.`, `..` or double slash. It may not contain, be or sit inside the config file's directory (so not `/` or `/config`); do not link to it either, because Shelf compares the paths as written |
+| `[[folder]]` | no | `name`: unique, and used in web addresses: not empty, `.` or `..`, with no `/`, `\`, control characters or spaces around it. `path`: an absolute path to a directory that exists, with no trailing slash, `.`, `..` or double slash. It may not contain, be or sit inside the config file's directory (so not `/` or `/config`). Shelf checks the path as written, then the directory it opened, so a link to that directory is refused too. If the config file is itself a link, the same goes for the directory its target is in. Folders may nest, but see [below](#nested-folders) |
 | `[[rules]]` | no | `group` and `folder`: names defined above. `access`: `"view"` or `"modify"` |
 
 An account's access is the union of the rules for its groups. No rule means no access to a folder: an account that a group lists but no rule covers can sign in, and sees no folders. An account in no group is refused.
+
+<a id="nested-folders"></a>**Nested folders share access.** If one folder's directory lies inside another's, also through a link in its `path` or a mount, everything in it can be reached through the outer folder too. The inner folder's own rules do not protect it: whoever may view the outer folder may view all of it. Keep a private folder outside every folder that others may open.
 
 **Logins match exactly**, including case. Write each one as Tailscale Serve sends it. Serve encodes a login that is not plain ASCII (RFC 2047): `zoë@example.com` arrives as `=?utf-8?q?zo=C3=AB@example.com?=`, and that is what the config must hold. After a refused sign-in, the [audit entry](audit.md) shows the login as it arrived, in `sub`.
 
@@ -98,6 +100,27 @@ Shelf listens on `127.0.0.2`, while `trusted_proxies` holds `127.0.0.1`. Both ar
 Shelf keeps its own files in the directory `state` next to the config file: `/config/state` for `/config/shelf.toml`, `/x/state` for `-config /x/a.toml`. No key changes this. For now it holds the audit log ([audit.md](audit.md)).
 
 - **The operator creates it**, writable by the user Shelf runs as ([install.md](install.md) gives the commands). Shelf never creates it, because it writes nothing directly in the config file's directory.
-- If it is missing or Shelf cannot write it, Shelf logs one `ERROR` line at start and runs, but audits to stdout only. Shelf needs no restart once it is fixed: the next audit entry reaches the file.
+- If it is missing or Shelf cannot write it, Shelf logs one `ERROR` line at start and runs, but audits to stdout only. Once it is fixed, the next audit entry reaches the file. Where [Landlock](#landlock) is enforced, a directory that was missing at start needs a restart of Shelf.
 - Two Shelf processes must not share one. The second runs, but audits to stdout only.
-- A `[[folder]]` cannot reach it, because no folder may contain, be or sit inside the config file's directory.
+- A `[[folder]]` cannot reach it, because no folder may contain, be or sit inside the config file's directory. Shelf cannot recognise every mount of these directories, so never mount any part of Shelf's appdata as a folder ([install.md](install.md#4-add-the-container) says what it misses).
+
+## Landlock
+
+Landlock is a Linux feature that limits what a process can reach. Shelf uses it as a second layer under its own path checks, and no key turns it off. At start, once the folders and the audit log are open, Shelf limits itself for good to:
+
+| Path | Shelf may |
+|---|---|
+| each `[[folder]]` | read, and also write if some rule gives `modify` on it and `read_only` is off |
+| the config file | read |
+| the state directory | read and write |
+
+Everything else is refused by the kernel, Tailscale's state included. Shelf then tries to open its own binary, which must fail. It logs one line about the outcome:
+
+| Line | Meaning | Shelf |
+|---|---|---|
+| `INFO` `landlock enforced` | It works. The line gives the kernel's Landlock version (`abi`) and the number of rules | serves |
+| `WARN` `landlock unavailable` | The kernel cannot give it, and `reason` says why. Shelf's own path checks (`os.Root`) are then the only boundary. Unraid 7 is in this case | serves |
+| `ERROR` `landlock failed` | The kernel has it, but the step in `step` failed | does not start |
+| `ERROR` `landlock not enforced` | Every step worked, but the test read was not refused. Shelf's binary must not be in a served folder | does not start |
+
+The Landlock ADR (`_bmad-output/initiative-shelf-v1/decision-record-landlock/decision-record-landlock.md`) gives the exact rights.

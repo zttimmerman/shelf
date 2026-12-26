@@ -1,4 +1,4 @@
-// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-02 exec: no process execution or raw syscalls
+// lint-gate: target=internal/fsroot/fixture.go expect=forbidigo match=INV-02 raw: no raw syscalls outside the Landlock syscall file
 // INV-02: raw syscall.Syscall (here execve) fails even inside internal/fsroot.
 package fsroot
 

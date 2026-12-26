@@ -1,0 +1,11 @@
+// lint-gate: target=web/internal/fsroot/landlock_syscall.go expect=forbidigo match=INV-02 raw: no raw syscalls outside the Landlock syscall file
+// INV-02: the same path below another directory is not excepted.
+package fsroot
+
+import "syscall"
+
+// ABI is exported so the unused linter does not fire.
+func ABI() uintptr {
+	r, _, _ := syscall.Syscall(444, 0, 0, 1)
+	return r
+}

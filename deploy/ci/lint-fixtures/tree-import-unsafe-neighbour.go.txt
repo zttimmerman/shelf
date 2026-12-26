@@ -1,0 +1,4 @@
+// lint-gate: target=internal/fsroot/landlock_syscall_test.go expect=tree-check match=imports unsafe, banned in every file
+package fsroot
+
+import "unsafe"
