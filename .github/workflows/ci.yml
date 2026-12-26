@@ -209,3 +209,38 @@ jobs:
             echo "FAIL: every gate job must succeed"
             exit 1
           fi
+
+  # After a merge, builds the image from the same commit again and pushes it for
+  # Unraid to pull. "edge" is a pre-release: no signature or SBOM until E05
+  # (INV-15). Only this job may write packages, and it runs no third-party code
+  # outside the pinned image build.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/zttimmerman/shelf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: >-
+          docker build --file deploy/Dockerfile
+          --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+          --label "org.opencontainers.image.revision=${GITHUB_SHA}"
+          --tag "$IMAGE:edge" --tag "$IMAGE:sha-${GITHUB_SHA}" .
+      - name: No stand-in in the image
+        run: deploy/ci/check-release-exclusion.sh --image "$IMAGE:edge"
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          docker push "$IMAGE:sha-${GITHUB_SHA}"
+          docker push "$IMAGE:edge"
+          docker logout ghcr.io

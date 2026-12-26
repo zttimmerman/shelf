@@ -10,22 +10,24 @@ To record the install time, start a clock when you click **Add Container** (step
 
 In the [Tailscale admin console](https://login.tailscale.com/admin/dns), under **DNS**, turn on **MagicDNS** and **HTTPS Certificates**. Without certificates Tailscale Serve cannot serve HTTPS.
 
-## 2. Build the image
+## 2. Let the server pull the image
 
-There is no registry image yet, so build it on the server, in a terminal, from a checkout of this repository:
+Unraid pulls the image from GitHub's registry, `ghcr.io/zttimmerman/shelf:edge`. CI publishes it there after every merge to `main`, once every check has passed. It is a pre-release: signed images come with the first release.
+
+While the package is private, the server must sign in to the registry. Make a [classic token](https://github.com/settings/tokens/new?scopes=read:packages) with only the `read:packages` scope. Then, in Unraid's terminal, run this and paste the token as the password:
 
 ```sh
-cd /path/to/shelf
-docker build -f deploy/Dockerfile -t shelf:local .
+docker login ghcr.io -u zttimmerman
 ```
 
-The build downloads the Go image (about 1 GB on the Docker disk). Step 4 says how to free it.
+Unraid keeps this sign-in in memory, so it is gone after a reboot. The container still starts, because the image is already on the server, but sign in again before you update it.
 
 ## 3. Prepare `/config`
 
-Do this before the first start. Stay in the checkout:
+Do this before the first start, in Unraid's terminal, from a checkout of this repository:
 
 ```sh
+cd /path/to/shelf
 dir=/mnt/user/appdata/shelf
 mkdir -p $dir/state $dir/tailscale
 cp deploy/unraid/shelf.toml $dir/shelf.toml
@@ -69,11 +71,6 @@ In Unraid, open **Docker**, click **Add Container** and choose **shelf** under *
 - keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges.
 
 Click **Apply**, and turn on **Autostart**.
-
-Now that a container uses `shelf:local`, you can free the space the build took. Do not do it earlier: the second command would delete the image you just built.
-
-- If the build printed lines like `#5 [build 2/8]`, it used BuildKit: run `docker builder prune -a`, which deletes the build cache.
-- If it printed lines like `Step 1/15`, it used the classic builder: run `docker image prune -a`. It deletes every image that no container uses, not only Shelf's.
 
 ## 5. Sign in to Tailscale
 
@@ -133,7 +130,7 @@ Record the results in the Notes of story 1.7 (`_bmad-output/initiative-shelf-v1/
 ```sh
 # A: another container, with a forged login
 ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' shelf)
-docker run --rm --entrypoint wget shelf:local -T 5 -O - --header 'Tailscale-User-Login: alice@example.com' http://$ip:8080/
+docker run --rm --entrypoint wget ghcr.io/zttimmerman/shelf:edge -T 5 -O - --header 'Tailscale-User-Login: alice@example.com' http://$ip:8080/
 
 # B: from another computer on the tailnet, with your own login
 curl -m 10 -H 'Tailscale-User-Login: alice@example.com' http://shelf.<tailnet>.ts.net:8080/
@@ -170,7 +167,7 @@ Rules only ever add access. While the default rule that allows everything (`"src
 
 ## Updates and restarts
 
-- **Update:** update the checkout, build the image again (step 2), then open the container's **Edit** page in Unraid and click **Apply**, which makes it anew from the new image. `/config` stays. Unraid cannot check a local image for updates, so ignore its **not available**, and do not use **Force Update**. Tailscale comes with the image too, so update it the same way.
+- **Update:** on Unraid's **Docker** page, click **Check for Updates**, then **apply update** beside Shelf. `/config` stays. Tailscale comes with the image, so this updates it too. To stay on one version, or go back to one, set **Repository** to a `sha-<commit>` tag instead of `edge`.
 - **A restart ends every session.** The next request signs you in again without asking.
 - **The container stops when Shelf or Tailscale does,** and nothing inside restarts it. To let Docker try again, add `--restart=on-failure:5` to the Extra Parameters. After a refused config the log says what is wrong.
 

@@ -2,6 +2,8 @@
 
 Every pull request runs `.github/workflows/ci.yml`. Its seven gate jobs enforce the security invariants (`docs/security-invariants.md`) that a machine can check. An eighth job, `gates`, passes only when all seven succeeded, so it is the one check to require before a merge. A skipped, cancelled or failed job fails it.
 
+After a merge to `main`, once `gates` has passed, the `publish` job builds the image from the same commit, runs X-8 and X-9 on it, and pushes it to `ghcr.io/zttimmerman/shelf` as `edge` and `sha-<commit>`. It is not a gate, and it never runs for a pull request. It is the only job that may write packages. These images are pre-releases: signatures and an SBOM come with the first release (INV-15, E05).
+
 | Job | What it runs |
 |---|---|
 | `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...` |
