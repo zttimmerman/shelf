@@ -9,6 +9,8 @@
 #   - alice signs in and sees exactly her folders, with one audit line in the
 #     file and one on stdout; an unlisted login gets 403 and one refusal line
 #     (E01-REQ-13, E01-REQ-14, E01-REQ-21);
+#   - with --local, nothing answers on 127.0.0.1, where tailscaled forwards
+#     tailnet connections in production;
 #   - a client on another address gets "connection refused" from Shelf's app
 #     listener, even with a forged identity header, and that adds no audit
 #     line, while the public ports answer it, by design.
@@ -210,7 +212,7 @@ with_docker() {
 	fi
 
 	# The other container: the stack's own Go image, which has curl.
-	image=$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' "$repo/deploy/dev/shelf.Dockerfile")
+	image=$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' "$repo/deploy/Dockerfile")
 	network=shelf-dev-check_default
 	local -a other=(docker run --rm --network "$network" --entrypoint curl "$image" "${curl_args[@]}")
 	if ! docker pull --quiet "$image" >/dev/null; then
@@ -250,7 +252,7 @@ locally() {
 	fi
 	# The dev config, with this checkout's sample folders. The app's public port
 	# is a high one, as 443 may need root; the files port stays 8443, the number
-	# Shelf's own files listener has on 127.0.0.1.
+	# Shelf's own files listener has on 127.0.0.2.
 	mkdir -p "$work/config/state"
 	{
 		echo "app_port = $port"
@@ -290,7 +292,7 @@ locally() {
 	else
 		fail "no live audit file in Shelf's state directory"
 	fi
-	want_status "Shelf's app listener on 127.0.0.1 (control)" 200 curl "${curl_args[@]}" http://127.0.0.1:8080/healthz
+	want_status "Shelf's app listener on 127.0.0.2 (control)" 200 curl "${curl_args[@]}" http://127.0.0.2:8080/healthz
 
 	want_home "${own[@]}" "https://localhost:$port/"
 	want_audit "after alice's request" 1 0
@@ -303,7 +305,9 @@ locally() {
 		want_audit "after mallory's request" 1 1
 	fi
 	want_refused "Shelf's app listener on $addr, forged login" curl "${curl_args[@]}" "http://$addr:8080/"
-	want_audit "after the refused connection" 1 1
+	want_refused "Shelf's app port on 127.0.0.1, forged login" curl "${curl_args[@]}" http://127.0.0.1:8080/
+	want_refused "Shelf's files port on 127.0.0.1, forged login" curl "${curl_args[@]}" http://127.0.0.1:8443/
+	want_audit "after the refused connections" 1 1
 }
 
 case ${1:-} in

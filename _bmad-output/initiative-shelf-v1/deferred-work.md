@@ -13,3 +13,6 @@
 - source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-sign-in-and-browse/tickets/story-a-listed-account-signs-in-and-sees-only-its-permitted-folders-plan.md`
   summary: Before E02 audits a files-port request, the files listener must run `identity.Filter`.
   evidence: `identity.SourceIP` trusts `X-Forwarded-For`, and only the app listener removes that header for untrusted peers (`internal/web/web.go`, `internal/content/content.go`).
+- source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-sign-in-and-browse/tickets/story-shelf-runs-as-one-container-on-unraid-7-plan.md`
+  summary: The epic (E01-REQ-37 and its done criteria) and story 1.7 (E01-REQ-37 and its Verification row) still say the image is at most 60 MB; the author raised the limit to 150 MB unpacked on 2026-12-25.
+  evidence: The spine, the stand-in ADR and `deploy/ci/check-image.sh` use 150 MB. The build workflow never edits ticket files, so the tickets need the author's or the product owner's edit.

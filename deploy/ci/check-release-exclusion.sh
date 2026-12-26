@@ -15,20 +15,30 @@
 #   X-5  the binary's flags are exactly the list below
 #   X-6  the binary refuses each stand-in config key, names it, and opens no
 #        port
+#   X-8  no file in the production image has a path with "standin" or
+#        "deploy/dev", or holds one of the X-4 strings
+#   X-9  the production image's config (entrypoint, command, environment,
+#        ports, labels and the rest) names no stand-in
 # X-3 (symbols) is left out: release binaries are stripped. X-7 is a Go test in
-# internal/config. X-8 and X-9 (the production image) come with story 1.7.
+# internal/config.
 #
-# X-0 and X-1 read this checkout; the others read the binary. Give it the binary
-# from build-release.sh, never a test build. It is a shell script because a Go
-# test cannot run a binary (INV-02).
+# X-0 and X-1 read this checkout, X-8 and X-9 an image, and the others the
+# binary. Give it the binary from build-release.sh, never a test build. It is a
+# shell script because a Go test cannot run a binary (INV-02).
 #
 # Usage:
 #   deploy/ci/check-release-exclusion.sh <binary>
 #   deploy/ci/check-release-exclusion.sh --self-test
+#   deploy/ci/check-release-exclusion.sh --image <image>            X-8 and X-9
+#   deploy/ci/check-release-exclusion.sh --image-self-test <image>
+# The last two need Docker; check-image.sh runs them, and the first form on the
+# binary copied out of the image.
+#
 # Prints ok or FAIL per check. A check that cannot run prints FAIL. Every check
 # runs, then any FAIL makes the script exit non-zero. --self-test is X-10: the
 # script must pass a clean build and fail each deliberately wrong one, naming
-# what is wrong.
+# what is wrong. --image-self-test does the same for X-8 and X-9, with wrong
+# images made from the given one.
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -227,6 +237,120 @@ check() {
 	fi
 }
 
+# x8_files IMAGE: export the image's whole filesystem as one tar and search it.
+x8_files() {
+	local image=$1 tar=$work/image.tar cid out paths bad text code
+	if ! cid=$(docker create "$image" 2>"$work/err"); then
+		fail "X-8 cannot make a container from $image: $(cat "$work/err")"
+		return
+	fi
+	out=$(docker export --output "$tar" "$cid" 2>&1)
+	code=$?
+	docker rm "$cid" >/dev/null 2>&1
+	if [[ $code -ne 0 ]]; then
+		fail "X-8 cannot export $image: $out"
+		return
+	fi
+	if ! paths=$(tar -tf "$tar" 2>&1); then
+		fail "X-8 cannot list the files of $image: $paths"
+		return
+	fi
+	if ! grep -qx 'shelf' <<<"$paths"; then
+		fail "X-8 $image does not hold /shelf, so its files prove nothing"
+	elif bad=$(grep -iE 'standin|deploy/dev' <<<"$paths"); then
+		fail "X-8 the image has a stand-in path: $bad"
+	else
+		ok "X-8 none of the image's $(wc -l <<<"$paths") paths is the stand-in's"
+	fi
+
+	# The tar holds each file's bytes unchanged, so one search covers them all.
+	for text in "$marker" "$standin_module" "$setting_prefix"; do
+		if ! grep -rqF -- "$text" "$repo/$standin_dir"; then
+			fail "X-8 $text is not in $standin_dir, so looking for it proves nothing"
+			continue
+		fi
+		grep -qaF -- "$text" "$tar"
+		code=$?
+		case $code in
+		0)
+			# shellcheck disable=SC2016 # the shell that tar starts expands these
+			bad=$(X8_TEXT=$text tar -xf "$tar" --to-command='if grep -qaF -- "$X8_TEXT"; then echo "$TAR_FILENAME"; else cat >/dev/null; fi' 2>/dev/null)
+			fail "X-8 the image contains $text, in: ${bad:-a path or link}"
+			;;
+		1) ok "X-8 no file in the image contains $text" ;;
+		*) fail "X-8 cannot read the exported image to look for $text (grep exit $code)" ;;
+		esac
+	done
+	rm -f "$tar"
+}
+
+# x9_config IMAGE: search the image's whole config, not only the five fields
+# the ADR names.
+x9_config() {
+	local image=$1 config bad
+	if ! config=$(docker image inspect --format '{{json .Config}}' "$image" 2>&1); then
+		fail "X-9 cannot inspect $image: $config"
+	elif [[ $config != *'"Entrypoint":['* ]]; then
+		fail "X-9 the config of $image has no entrypoint, so it proves nothing: $config"
+	elif bad=$(tr ',' '\n' <<<"$config" | grep -iE 'standin|stand-in|deploy/dev'); then
+		fail "X-9 the image's config names the stand-in: $bad"
+	else
+		ok "X-9 the image's config names no stand-in"
+	fi
+}
+
+check_image() {
+	x8_files "$1"
+	x9_config "$1"
+	if [[ $fails -ne 0 ]]; then
+		printf '%d check(s) FAILED for %s\n' "$fails" "$1"
+		return 1
+	fi
+}
+
+# expect_image NAME IMAGE CHECK TEXT: this script must fail on IMAGE, in CHECK
+# only, and with TEXT, an extended regular expression, on a FAIL line. With
+# CHECK "all", X-8 and X-9 must both fail.
+expect_image() {
+	local name=$1 image=$2 id=$3 text=$4 out code failed
+	out=$("$repo/deploy/ci/check-release-exclusion.sh" --image "$image" 2>&1)
+	code=$?
+	failed=$(sed -nE 's/^FAIL (X-[0-9]+) .*/\1/p' <<<"$out" | sort -u | tr '\n' ' ')
+	[[ $id != all ]] || id='X-8 X-9'
+	if [[ $code -ne 0 && $failed == "$id " ]] && grep '^FAIL ' <<<"$out" | grep -qE -- "$text"; then
+		ok "X-10 $name: $id fails, naming what is wrong ($text)"
+	else
+		fail "X-10 $name: want only $id to fail, with '$text': exit $code: $out"
+	fi
+}
+
+image_self_test() {
+	local base=$1 name id text instruction tag i=0 built=()
+	mkdir -p "$work/ctx"
+	printf 'x\n' >"$work/ctx/plain"
+	printf 'a %s b\n' "$marker" >"$work/ctx/marker"
+	while IFS='|' read -r name id text instruction; do
+		i=$((i + 1)) tag=shelf-exclusion-self-test:$i
+		if ! printf 'FROM %s\n%s\n' "$base" "$instruction" >"$work/ctx/Dockerfile" ||
+			! docker build --quiet --tag "$tag" "$work/ctx" >"$work/err" 2>&1; then
+			fail "X-10 $name: cannot build the wrong image: $(cat "$work/err")"
+			continue
+		fi
+		built+=("$tag")
+		expect_image "$name" "$tag" "$id" "$text"
+	done <<-'CASES'
+		a file under deploy/dev|X-8|srv/deploy/dev/plain|COPY plain /srv/deploy/dev/plain
+		a file named standin|X-8|usr/local/bin/standin|COPY plain /usr/local/bin/standin
+		a file with the marker|X-8|NOT-FOR-PRODUCTION, in: .*etc/harmless|COPY marker /etc/harmless
+		a STANDIN_LOGIN environment entry|X-9|STANDIN_LOGIN|ENV STANDIN_LOGIN=alice@example.com
+		a stand-in label|X-9|standin|LABEL role=standin
+		a stand-in entrypoint|X-9|standin|ENTRYPOINT ["/standin"]
+	CASES
+	expect_image "a missing image" shelf-exclusion-self-test:none all 'cannot'
+	[[ ${#built[@]} -eq 0 ]] || docker image rm --force "${built[@]}" >/dev/null 2>&1
+	[[ $fails -eq 0 ]]
+}
+
 # --- X-10: self-test ---------------------------------------------------------
 
 # copy_tree DIR: this checkout as a commit would hold it, without .git.
@@ -361,7 +485,9 @@ self_test() {
 }
 
 case ${1:-} in
-'') echo "usage: check-release-exclusion.sh <binary> | --self-test" >&2; exit 2 ;;
+'') echo "usage: check-release-exclusion.sh <binary> | --self-test | --image <image> | --image-self-test <image>" >&2; exit 2 ;;
 --self-test) self_test ;;
+--image) check_image "${2:?--image needs an image}" ;;
+--image-self-test) image_self_test "${2:?--image-self-test needs an image}" ;;
 *) check "$1" ;;
 esac

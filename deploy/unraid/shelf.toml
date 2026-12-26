@@ -1,0 +1,29 @@
+# Shelf's config, to copy to /config/shelf.toml. docs/install.md says how, and
+# docs/config.md describes every key.
+#
+# Keep this file owned by root with mode 0644, so that Shelf can read its access
+# rules but never change them.
+
+# This device's full Tailscale name: "shelf" (--hostname in the template) and
+# your tailnet's name.
+host            = "shelf.example.ts.net"
+auth_mode       = "tailscale"
+# Tailscale Serve, inside this container. Never add another address.
+trusted_proxies = ["127.0.0.1"]
+files_port      = 8443
+
+[groups]
+# Your Tailscale login, exactly as the admin console shows it.
+admins = ["alice@example.com"]
+
+# One [[folder]] for each /data/... path in the template.
+[[folder]]
+name = "media"
+path = "/data/media"
+
+# "view" matches the template's read-only mount. For "modify", also change that
+# path's access mode to Read/Write.
+[[rules]]
+group  = "admins"
+folder = "media"
+access = "view"

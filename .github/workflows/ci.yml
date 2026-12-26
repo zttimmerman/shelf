@@ -172,18 +172,36 @@ jobs:
       - name: Development stack
         run: deploy/ci/check-dev-stack.sh
 
+  # The production image, as Unraid runs it, without the stand-in.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Go reads the build info of the binary copied out of the image.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Init script, against stubs
+        run: deploy/ci/check-init.sh
+      - name: Production image
+        run: deploy/ci/check-image.sh
+
   # The one check to require: it passes only when every gate job succeeded.
   # A skipped, cancelled or failed job fails it (always() makes it run then).
   gates:
     if: always()
-    needs: [test, lint, lint-gates, vuln, release, dev-stack]
+    needs: [test, lint, lint-gates, vuln, release, dev-stack, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every gate job succeeded
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
-          WANT: '["success","success","success","success","success","success"]'
+          WANT: '["success","success","success","success","success","success","success"]'
         run: |
           compact=$(tr -d ' \n' <<<"$RESULTS")
           echo "job results: $compact"

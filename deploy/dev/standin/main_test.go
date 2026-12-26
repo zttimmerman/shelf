@@ -42,7 +42,7 @@ func TestLoadDefaults(t *testing.T) {
 	want := settings{
 		login: "alice@example.com", bind: netip.MustParseAddr("172.18.0.2"),
 		appPort: 443, filesPort: 8443,
-		appBackend: "127.0.0.1:8080", filesBackend: "127.0.0.1:8443",
+		appBackend: "127.0.0.2:8080", filesBackend: "127.0.0.2:8443",
 	}
 	if s != want {
 		t.Errorf("got %+v, want %+v", s, want)
@@ -63,10 +63,12 @@ func TestRefusesBadSettings(t *testing.T) {
 		{"STANDIN_NAME", "\xff", one},
 		{"STANDIN_APP_BACKEND", "10.0.0.5:8080", one},
 		{"STANDIN_APP_BACKEND", "localhost:8080", one},
-		{"STANDIN_APP_BACKEND", "127.0.0.1", one},
-		{"STANDIN_APP_BACKEND", "127.0.0.1:0", one},
+		{"STANDIN_APP_BACKEND", "127.0.0.1:8080", one}, // tailscaled forwards there
+		{"STANDIN_APP_BACKEND", "127.0.0.2", one},
+		{"STANDIN_APP_BACKEND", "127.0.0.2:0", one},
 		{"STANDIN_FILES_BACKEND", "10.0.0.5:8080", one},
 		{"STANDIN_FILES_BACKEND", "localhost:8080", one},
+		{"STANDIN_FILES_BACKEND", "127.0.0.1:8443", one},
 		{"STANDIN_BIND", "127.0.0.1", one},
 		{"STANDIN_BIND", "127.0.0.2", one},
 		{"STANDIN_BIND", "::1", one},
@@ -150,14 +152,22 @@ type seen struct {
 	trailer    http.Header
 }
 
+// echo is a backend on 127.0.0.2, where Shelf listens.
 func echo(t *testing.T) (addr string, got chan seen) {
 	t.Helper()
 	got = make(chan seen, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	ln, err := net.Listen("tcp4", "127.0.0.2:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // trailers follow the body
 		peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 		got <- seen{r.Host, peer, r.Header.Clone(), r.Trailer.Clone()}
 	}))
+	_ = srv.Listener.Close()
+	srv.Listener = ln
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv.Listener.Addr().String(), got
 }

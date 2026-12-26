@@ -1,7 +1,7 @@
 ---
 title: "ADR: The development identity stand-in is a separate proxy in Shelf's network namespace"
 template: decision-record
-version: 1.1.0
+version: 1.2.0
 status: final
 created: "2026-12-23"
 updated: "2026-12-25"
@@ -365,6 +365,8 @@ This record sets work that the tickets below do not yet carry. Their tickets nee
 
 - **2026-12-25, X-2 (story 1.11).** `go version -m` never shows `-ldflags` when `-trimpath` is set ([go.dev/issue/52372](https://go.dev/issue/52372)), so X-2 cannot read `-s -w` there. It checks their effect instead: no symbol table (`go tool nm`) and no DWARF section (`readelf`). X-2 gets this, and the exact release build settings, from `deploy/ci/check-release-build.sh --settings`, which leaves out only the reproducibility check. Any other setting that the build info shows, such as `-tags` or `-gcflags`, also fails. Extra `-ldflags`, such as `-X`, do not: the build info hides them, and X-2 passes. Only the rebuild in the full `check-release-build.sh` catches those, and the CI `release` job runs that on the same binary.
 - **2026-12-25, settings and story numbers (story 1.11).** The two backend settings are `host:port` values, `STANDIN_APP_BACKEND` (default `127.0.0.1:8080`) and `STANDIN_FILES_BACKEND` (default `127.0.0.1:8443`), so a wrong host can be refused by name. `ReverseProxy` removes only `Forwarded` and `X-Forwarded-For`, `-Host` and `-Proto`, so the stand-in itself deletes every other `X-Forwarded-*` header and the `_` spellings. The work this record gives to story 1.6 was split on 2026-12-23: story 1.11 builds the stand-in, the dev stack and the checks; sign-in stays in story 1.6.
+- **2026-12-25, Shelf listens on `127.0.0.2` (story 1.7).** In userspace mode `tailscaled` forwards every tailnet port that Serve does not handle to `127.0.0.1`, so Shelf's listeners moved to `127.0.0.2` (threat S1). The stand-in follows: `STANDIN_APP_BACKEND` defaults to `127.0.0.2:8080` and `STANDIN_FILES_BACKEND` to `127.0.0.2:8443`, and it refuses any other host, `127.0.0.1` included. Read `127.0.0.1` as `127.0.0.2` wherever this record names the address of Shelf's listeners or a backend. The peer address does not change: a connection to `127.0.0.2` still comes from `127.0.0.1`, as Serve's does, so `trusted_proxies` stays `["127.0.0.1"]` and INV-10 holds as written.
+- **2026-12-25, production image (story 1.7).** `check-release-exclusion.sh --image` runs X-8 and X-9, and `--image-self-test` shows that they fail on wrong images. X-9 searches the image's whole config, not only the five fields named above. The dev-only Shelf build is gone: the dev stack runs the production image with `/shelf` as its entrypoint, so neither the init nor `tailscaled` starts there. The image limit named under Release flags is now 150 MB.
 
 ## Links
 

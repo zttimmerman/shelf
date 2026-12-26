@@ -4,8 +4,8 @@
 
 It is two containers in `deploy/dev/compose.yaml`:
 
-- **`shelf`**: `cmd/shelf`, built with the release build command, with a normal config (`deploy/dev/shelf.toml`) and two sample folders (`deploy/dev/sample/`).
-- **`standin`**: a small HTTPS proxy in its own Go module, `deploy/dev/standin/`. It removes the identity and forwarding headers a client sends and sets its own, as Serve does. It shares Shelf's network, so it reaches Shelf from `127.0.0.1`.
+- **`shelf`**: the production image (`deploy/Dockerfile`), with a normal config (`deploy/dev/shelf.toml`) and two sample folders (`deploy/dev/sample/`). It runs only Shelf: the stand-in plays Tailscale's part, so the image's init and `tailscaled` do not start.
+- **`standin`**: a small HTTPS proxy in its own Go module, `deploy/dev/standin/`. It removes the identity and forwarding headers a client sends and sets its own, as Serve does. It shares Shelf's network, so it reaches Shelf on `127.0.0.2`, from `127.0.0.1`.
 
 The stand-in ADR (`_bmad-output/initiative-shelf-v1/decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md`) says why it is built this way. `deploy/ci/check-release-exclusion.sh` proves that no release holds it ([ci-gates.md](ci-gates.md)).
 
@@ -19,9 +19,9 @@ docker compose -f deploy/dev/compose.yaml up --build
 
 Open `https://localhost`. The files port is `https://localhost:8443`. The stand-in makes a new self-signed certificate at each start, so the browser asks you to accept it, once per port. It opens the home page as `alice@example.com`, with the folders that login may see. A folder's page shows only its name until story 1.8 adds the listing.
 
-The config and sample folders are copied into the image. After you edit them, run `up --build` again. To stop: `docker compose -f deploy/dev/compose.yaml down`.
+The config and sample folders are mounted read-only from the checkout. Shelf reads the config only when it starts: after you edit it, run `up --build --force-recreate`. Shelf refuses a config that its group can write, so if your umask is 002, run `chmod 0644 deploy/dev/shelf.toml` first. To stop: `docker compose -f deploy/dev/compose.yaml down`.
 
-Shelf's own files, for now the [audit log](audit.md), are in the named volume `state`, mounted at `/config/state`. It is the only place in the container that Shelf can write, and it outlives `down`; `down --volumes` deletes it. To read the audit log:
+Shelf's own files, for now the [audit log](audit.md), are in the named volume `state`, mounted at `/config/state`. It is the only place in the container that Shelf can write, and it outlives `down`; `down --volumes` deletes it. A volume from before the move to the production image belongs to another user, and Shelf then logs an `ERROR` for the audit file: run `down --volumes` once. To read the audit log:
 
 ```sh
 docker compose -f deploy/dev/compose.yaml cp shelf:/config/state/audit/audit.jsonl .
@@ -63,8 +63,8 @@ It refuses to start on a bad value, and names the setting.
 | `STANDIN_NAME` | empty | The display name |
 | `STANDIN_APP_PORT` | 443 | The app's public port |
 | `STANDIN_FILES_PORT` | 8443 | The files port. Must differ from the app's |
-| `STANDIN_APP_BACKEND` | `127.0.0.1:8080` | Shelf's app listener. The host must be `127.0.0.1` |
-| `STANDIN_FILES_BACKEND` | `127.0.0.1:8443` | Shelf's files listener. The host must be `127.0.0.1` |
+| `STANDIN_APP_BACKEND` | `127.0.0.2:8080` | Shelf's app listener. The host must be `127.0.0.2` |
+| `STANDIN_FILES_BACKEND` | `127.0.0.2:8443` | Shelf's files listener. The host must be `127.0.0.2` |
 | `STANDIN_BIND` | the container's one non-loopback IPv4 address | The address to listen on. Not loopback, `0.0.0.0` or `::`. Needed when there is no such address, or more than one |
 
 ## Check it

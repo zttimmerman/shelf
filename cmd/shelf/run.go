@@ -156,10 +156,17 @@ func logProblem(log *slog.Logger, level slog.Level, msg string, p config.Problem
 	log.LogAttrs(context.Background(), level, msg, attrs...)
 }
 
-// listen opens a TCP port on 127.0.0.1 only (E01-REQ-07).
+// listenHost is loopback, so nothing outside the container connects (E01-REQ-07),
+// but not 127.0.0.1: tailscaled in userspace mode forwards every tailnet port
+// that Serve does not handle to 127.0.0.1, from 127.0.0.1. A tailnet peer could
+// then reach a listener there from a trusted address, with an identity header
+// of its own making (INV-10, threat S1). It never forwards to 127.0.0.2.
+const listenHost = "127.0.0.2"
+
+// listen opens a TCP port on listenHost only.
 func listen(ctx context.Context, port int) (net.Listener, error) {
 	var lc net.ListenConfig
-	return lc.Listen(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	return lc.Listen(ctx, "tcp4", net.JoinHostPort(listenHost, strconv.Itoa(port)))
 }
 
 func newServer(log *slog.Logger, name string, page reqlog.ErrorPage, h http.Handler) *http.Server {

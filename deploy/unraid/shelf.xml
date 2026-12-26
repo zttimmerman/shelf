@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!-- Unraid template for Shelf. docs/install.md says how to use it.
+     No ports: browsers reach Shelf only through Tailscale Serve, inside the
+     container. Keep the network a bridge, never host, and keep Unraid's own
+     "Use Tailscale" off. -->
+<Container version="2">
+  <Name>shelf</Name>
+  <Repository>shelf:local</Repository>
+  <Registry/>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Overview>Shelf shows folders on this server in a browser, over your tailnet. Build the image and prepare /config first: see docs/install.md in Shelf's repository.</Overview>
+  <Category>Cloud: MediaApp:Other</Category>
+  <WebUI/>
+  <ExtraParams>--hostname=shelf --cap-drop=ALL --security-opt=no-new-privileges:true</ExtraParams>
+  <PostArgs/>
+  <TailscaleEnabled>false</TailscaleEnabled>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/shelf" Mode="rw" Description="Holds shelf.toml, state/ (Shelf) and tailscale/ (Tailscale). Prepare it before the first start." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/shelf</Config>
+  <Config Name="Folder: media" Target="/data/media" Default="/mnt/user/media" Mode="ro" Description="A folder that shelf.toml names. Add one path for each [[folder]]. Keep it Read Only unless a rule gives modify access." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
+</Container>

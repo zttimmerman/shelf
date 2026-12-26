@@ -67,8 +67,8 @@ Keys are lower case, exactly as written here. Any other key, or the same key in 
 | `trusted_proxies` | yes | The addresses Tailscale Serve connects from. At least one; loopback IP addresses only (`127.0.0.1`, `::1`), no names or ranges |
 | `files_port` | yes | The public port of the files origin. There is no default; use 8443 unless it is taken |
 | `app_port` | no, 443 | The public port of the app origin. Must differ from `files_port` |
-| `app_listen_port` | no, 8080 | The port Shelf's app listener opens on `127.0.0.1` |
-| `files_listen_port` | no, 8443 | The port Shelf's files listener opens on `127.0.0.1`. Must differ from `app_listen_port` |
+| `app_listen_port` | no, 8080 | The port Shelf's app listener opens on `127.0.0.2`. In the container leave it at 8080, where the init points Serve |
+| `files_listen_port` | no, 8443 | The port Shelf's files listener opens on `127.0.0.2`. Must differ from `app_listen_port`. In the container leave it at 8443 |
 | `read_only` | no, `false` | `true` removes every route that changes files, whatever the rules allow |
 | `[groups]` | no | Group name to a list of Tailscale logins. Names and logins may not be empty, or have control characters or spaces around them |
 | `[[folder]]` | no | `name`: unique, and used in web addresses: not empty, `.` or `..`, with no `/`, `\`, control characters or spaces around it. `path`: an absolute path to a directory that exists, with no trailing slash, `.`, `..` or double slash. It may not contain, be or sit inside the config file's directory (so not `/` or `/config`); do not link to it either, because Shelf compares the paths as written |
@@ -79,6 +79,8 @@ An account's access is the union of the rules for its groups. No rule means no a
 **Logins match exactly**, including case. Write each one as Tailscale Serve sends it. Serve encodes a login that is not plain ASCII (RFC 2047): `zoë@example.com` arrives as `=?utf-8?q?zo=C3=AB@example.com?=`, and that is what the config must hold. After a refused sign-in, the [audit entry](audit.md) shows the login as it arrived, in `sub`.
 
 Ports are whole numbers from 1 to 65535. The public ports are the ones browsers see, on Tailscale Serve. The listen ports are the ones Serve forwards to.
+
+Shelf listens on `127.0.0.2`, while `trusted_proxies` holds `127.0.0.1`. Both are right: Serve's connections come from `127.0.0.1` whatever loopback address they go to. In its userspace mode Tailscale also passes every tailnet connection that Serve does not handle to the same port on `127.0.0.1`. If Shelf listened there, anyone on the tailnet could reach it from a trusted address with a forged login (threat S1).
 
 ### Origins
 
@@ -95,7 +97,7 @@ Ports are whole numbers from 1 to 65535. The public ports are the ones browsers 
 
 Shelf keeps its own files in the directory `state` next to the config file: `/config/state` for `/config/shelf.toml`, `/x/state` for `-config /x/a.toml`. No key changes this. For now it holds the audit log ([audit.md](audit.md)).
 
-- **The operator creates it**, writable by the user Shelf runs as. Shelf never creates it, because it writes nothing directly in the config file's directory.
+- **The operator creates it**, writable by the user Shelf runs as ([install.md](install.md) gives the commands). Shelf never creates it, because it writes nothing directly in the config file's directory.
 - If it is missing or Shelf cannot write it, Shelf logs one `ERROR` line at start and runs, but audits to stdout only. Shelf needs no restart once it is fixed: the next audit entry reaches the file.
 - Two Shelf processes must not share one. The second runs, but audits to stdout only.
 - A `[[folder]]` cannot reach it, because no folder may contain, be or sit inside the config file's directory.

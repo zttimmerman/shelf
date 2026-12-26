@@ -61,7 +61,7 @@ type settings struct {
 	login, name              string
 	bind                     netip.Addr
 	appPort, filesPort       uint16
-	appBackend, filesBackend string // 127.0.0.1:port
+	appBackend, filesBackend string // 127.0.0.2:port
 }
 
 func load(getenv func(string) string, addrs func() ([]net.Addr, error)) (settings, error) {
@@ -96,10 +96,10 @@ func load(getenv func(string) string, addrs func() ([]net.Addr, error)) (setting
 	if s.appPort == s.filesPort {
 		return s, errors.New("STANDIN_APP_PORT and STANDIN_FILES_PORT are the same")
 	}
-	if s.appBackend, err = backend("STANDIN_APP_BACKEND", get("STANDIN_APP_BACKEND", "127.0.0.1:8080")); err != nil {
+	if s.appBackend, err = backend("STANDIN_APP_BACKEND", get("STANDIN_APP_BACKEND", "127.0.0.2:8080")); err != nil {
 		return s, err
 	}
-	if s.filesBackend, err = backend("STANDIN_FILES_BACKEND", get("STANDIN_FILES_BACKEND", "127.0.0.1:8443")); err != nil {
+	if s.filesBackend, err = backend("STANDIN_FILES_BACKEND", get("STANDIN_FILES_BACKEND", "127.0.0.2:8443")); err != nil {
 		return s, err
 	}
 	return s, nil
@@ -113,15 +113,16 @@ func port(key, v string) (uint16, error) {
 	return uint16(n), nil
 }
 
-// backend checks a host:port. Only 127.0.0.1 is allowed, so that Shelf sees a
-// peer in trusted_proxies, as it does with Serve (INV-10).
+// backend checks a host:port. Only 127.0.0.2, where Shelf listens, is allowed.
+// A connection to it comes from 127.0.0.1, so Shelf sees a peer in
+// trusted_proxies, as it does with Serve (INV-10).
 func backend(key, v string) (string, error) {
 	host, p, err := net.SplitHostPort(v)
 	if err != nil {
 		return "", fmt.Errorf("%s is not host:port", key)
 	}
-	if host != "127.0.0.1" {
-		return "", fmt.Errorf("the host in %s is not 127.0.0.1", key)
+	if host != "127.0.0.2" {
+		return "", fmt.Errorf("the host in %s is not 127.0.0.2", key)
 	}
 	if _, err := port("the port in "+key, p); err != nil {
 		return "", err

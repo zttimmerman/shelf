@@ -1,10 +1,10 @@
 ---
 title: "Shelf v1 — Architecture Spine"
 template: arch-spine
-version: 1.0.0
+version: 1.1.0
 status: final
 created: "2026-12-21"
-updated: "2026-12-22"
+updated: "2026-12-25"
 sources:
   - ../brief.md
   - ../prd-shelf-v1/prd-shelf-v1.md
@@ -96,7 +96,7 @@ flowchart TD
 | `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
 | `media` | The wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |
-| `state` | All of Shelf's own files under `/config`: the audit log, the wasm compile cache and the thumbnail cache. Never receives a request-derived path | INV-01 exception |
+| `state` | All of Shelf's own files, in `/config/state` and nowhere else under `/config`: the audit log (`audit/`), the wasm compile cache and the thumbnail cache. Never receives a request-derived path | INV-01 exception |
 
 - **Entity ownership:** the config owns accounts, groups, rules and folder names. Shelf holds sessions in memory (AD-5). Viewing links are signed and checked against the active sessions, so they need no storage of their own ([viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md)). Files belong to the filesystem, reached only through `fsroot`. `media` receives an open file handle, never a path.
 - **Auth backbone:** every request on the app port goes identity, then session, then route permission, then `authz` per file. The files port trusts only a viewing link.
@@ -164,7 +164,8 @@ Accepted by the author, 2026-12-22. The PRD, brief and threat model now say "sep
 - **Prevents:** identity headers reaching Shelf by another route, and user files opening on the app's origin.
 - **Rule:**
   - The image holds the official `tailscaled` binary. A small init runs one copy, unprivileged and in userspace mode, next to Shelf. If either process exits, the container exits.
-  - Tailscale Serve sends HTTPS port 443 to Shelf's app listener and port 8443 to its files listener. Both listen only on container localhost.
+  - Tailscale Serve sends HTTPS port 443 to Shelf's app listener and port 8443 to its files listener. Both listen only on container loopback, at `127.0.0.2`. `trusted_proxies` stays `127.0.0.1`, the address Serve connects from. (Amended by the author, 2026-12-25: in userspace mode `tailscaled` forwards every tailnet port that Serve does not handle to `127.0.0.1`, from `127.0.0.1`, so a tailnet peer could have reached a listener there and forged a login, threat S1.)
+  - The init, not Shelf, asks for the Tailscale sign-in and sets both Serve ports at every start. The sign-in link is in the container's log. (Added by the author, 2026-12-25.)
   - The files port is required. Shelf refuses to start without it (INV-11), so no fallback serves file bytes from the app port.
   - The listener decides which routes exist, never the `Host` header. The files listener ignores cookies and identity headers.
   - Shelf never starts or controls the daemon, so no process execution (INV-02) holds.
@@ -260,7 +261,7 @@ Versions checked on 2026-12-21.
 
 | Limit | Target | Basis |
 |---|---|---|
-| Container image | ≤ 60 MB | ffmpeg wasm about 7.5 MB gzipped, HEIC decoder, Go binary |
+| Container image | ≤ 150 MB unpacked | about 98 MB today: Tailscale 79 MB, Shelf 10 MB, Alpine 8 MB. The rest is for the ffmpeg wasm and the HEIC decoder. (Amended by the author, 2026-12-25: the first limit, 60 MB, did not count Tailscale) |
 | Memory, nothing playing | ≤ 100 MB | the engine loads on first use and unloads after 10 minutes idle |
 | Memory, playing | ≤ 600 MB | engine about 170 MB, plus 3 wasm slots of 128 MB |
 | Startup | ≤ 2 s to listeners ready | the wasm compiles in the background: 4.8 s on the first boot, 0.2 s from the cache after that |
@@ -270,7 +271,10 @@ Versions checked on 2026-12-21.
 
 | Mount | Holds | Access |
 |---|---|---|
-| `/config` | `shelf.toml`, Tailscale state, the wasm compile cache, the audit log | read-write |
+| `/config` | Exactly three entries: `shelf.toml`, `state/` and `tailscale/`. The folder itself is root's | read-write mount |
+| `/config/shelf.toml` | The config and access rules | root's, mode 0644: Shelf only reads it |
+| `/config/state/` | Shelf's own files: the audit log in `audit/`, later the wasm compile cache | Shelf's (99:100), mode 0700 |
+| `/config/tailscale/` | Tailscale's state | `tailscaled`'s (99:100), mode 0700. Shelf runs as the same user, so only convention keeps it out (open, E01-REQ-57) |
 | `/data/{folder}` | One mount per named folder | read-only, or read-write for folders with modify access |
 
 - **Backups:** Shelf holds no data of its own beyond `/config`. Backing up `/config` with Unraid's usual tools is enough.

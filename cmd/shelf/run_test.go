@@ -169,8 +169,8 @@ func TestStartsFast(t *testing.T) {
 	}
 	for _, a := range []net.Addr{r.app, r.files} {
 		ip, err := netip.ParseAddrPort(a.String())
-		if err != nil || !ip.Addr().IsLoopback() {
-			t.Errorf("listening on %s, want loopback only", a)
+		if err != nil || ip.Addr() != netip.MustParseAddr("127.0.0.2") {
+			t.Errorf("listening on %s, want 127.0.0.2 only", a)
 		}
 	}
 	if err := r.stop(); err != nil {
@@ -178,6 +178,29 @@ func TestStartsFast(t *testing.T) {
 	}
 	if _, err := net.Dial("tcp", r.app.String()); err == nil {
 		t.Error("the app listener is still open after stopping")
+	}
+}
+
+// TestNotOnTailscaledForwardAddress dials 127.0.0.1, where tailscaled forwards
+// tailnet ports that Serve does not handle (INV-10, threat S1).
+func TestNotOnTailscaledForwardAddress(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	for name, a := range map[string]net.Addr{"app": r.app, "files": r.files} {
+		_, port, err := net.SplitHostPort(a.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", port), 10*time.Second)
+		if err == nil {
+			_ = c.Close()
+			t.Errorf("%s: 127.0.0.1:%s accepts connections", name, port)
+		} else if !strings.Contains(err.Error(), "connection refused") {
+			t.Errorf("%s: %v, want connection refused", name, err)
+		}
+	}
+	_ = r.stop()
+	if got := auditLines(t, r.log.String()); len(got) != 0 {
+		t.Errorf("audit lines %q", got)
 	}
 }
 
@@ -310,7 +333,7 @@ func TestSecondShelfOnOneStateDir(t *testing.T) {
 }
 
 func TestPortTaken(t *testing.T) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	ln, err := net.Listen("tcp4", "127.0.0.2:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,11 +415,11 @@ func TestSignInAcrossRestart(t *testing.T) {
 	}
 }
 
-// TestUntrustedPeer sends a forged identity from a second loopback address,
+// TestUntrustedPeer sends a forged identity from another loopback address,
 // which is not in trusted_proxies (INV-10, threat S1).
 func TestUntrustedPeer(t *testing.T) {
 	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
-	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2)}, Timeout: 10 * time.Second}
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)}, Timeout: 10 * time.Second}
 	c, err := d.Dial("tcp4", r.app.String())
 	if err != nil {
 		t.Fatal(err)
@@ -414,7 +437,7 @@ func TestUntrustedPeer(t *testing.T) {
 	}
 	_ = c.Close()
 	_ = r.stop()
-	if got := auditLines(t, r.log.String()); len(got) != 1 || got[0] != " refused 127.0.0.2" {
+	if got := auditLines(t, r.log.String()); len(got) != 1 || got[0] != " refused 127.0.0.3" {
 		t.Errorf("audit lines %q", got)
 	}
 }

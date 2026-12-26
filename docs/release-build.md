@@ -20,7 +20,7 @@ Run it as `deploy/ci/build-release.sh [output path]`. `GOOS` and `GOARCH` defaul
 | `GOTOOLCHAIN=local` | The installed Go builds the binary; go.mod cannot switch to another toolchain. |
 | Unset `GOEXPERIMENT`, `GOFIPS140`, `GODEBUG` and the per-architecture variables (`GOAMD64`, `GOARM64`, …) | Each takes its default, so `GOAMD64=v1`, no experiments and no FIPS mode. |
 | `-trimpath` | No build-machine paths in the binary, which also makes the build reproducible across machines. |
-| `-ldflags="-s -w"` | Strips the symbol table (`-s`) and DWARF debug data (`-w`). The binary is smaller, for the 60 MB image limit. The build info that the release checks read survives stripping. |
+| `-ldflags="-s -w"` | Strips the symbol table (`-s`) and DWARF debug data (`-w`). The binary is smaller, for the 150 MB image limit. The build info that the release checks read survives stripping. |
 | No `-tags` | Every build tag changes which files are compiled. The release build uses none, so it is built from exactly the files lint and tests see. |
 
 ## Checking a binary
@@ -34,6 +34,6 @@ Run it as `deploy/ci/build-release.sh [output path]`. `GOOS` and `GOARCH` defaul
 
 `deploy/ci/check-release-build.sh --self-test` builds the release binary and eight wrong ones (no `-trimpath`, no `-s -w`, `-tags`, `CGO_ENABLED=1`, `GOARCH=arm64`, `GOAMD64=v3`, `-gcflags`, and `-ldflags="-s -w -X main.x=y"`), and fails unless the check passes the first and fails each wrong one, naming the setting. CI runs both on every pull request. Run them on a committed tree: in a dirty one the `vcs.modified` check fails, as it should.
 
-`deploy/ci/check-release-build.sh --settings <binary>` leaves out the reproducibility check. `check-release-exclusion.sh` uses it, also on the development stack's binary: that one is built with no `.git`, so it has no vcs info and its bytes differ from a rebuild in a checkout.
+`deploy/ci/check-release-build.sh --settings <binary>` leaves out the reproducibility check. `check-release-exclusion.sh` uses it, also on the binary copied out of the production image: that one is built with no `.git`, so it has no vcs info and its bytes differ from a rebuild in a checkout.
 
 The checks are shell, not Go tests: building or running a binary from Go needs `os/exec`, which INV-02 bans. [`check-release-exclusion.sh`](ci-gates.md#deploycicheck-release-exclusionsh) checks that the same binary holds nothing of the development identity stand-in. [`docs/ci-gates.md`](ci-gates.md) lists every CI gate.
