@@ -82,3 +82,6 @@ Verify: on the author's server, a 1,000-file folder lists within 2 s by the requ
 - No UX design: the listing is a plain, server-rendered table that works on a phone (epic Decision, 2026-12-22).
 - From 1.3 (2026-12-23): build the narrower Landlock rules from the Landlock ADR: shelf.toml read-only (file rule: file rights only, else EINVAL), Shelf state dir read-write, no rule for Tailscale state.
 - From story 5: config.Load refuses a folder path that overlaps the config file's directory, but compares paths as written. A symlinked folder path can still reach /config; check the opened root when fsroot is built.
+- On-server result, 2026-12-27 (E01-REQ-28): the author's movies folder, about 3,181 subfolders by the author's count, listed with `duration_ms` 104.22 in the request log. The limit is 2,000 for 1,000 files. Pass.
+- On-server result, 2026-12-27 (E01-REQ-27): `landlock unavailable`, errno 38, logged once at start, as the ADR expects on Unraid's kernel.
+- On-server result, 2026-12-27 (E01-REQ-24): on the author's phone, sorting was quick and the order stayed when opening a subfolder and going back up. Size changed little; the folder tried is not recorded. Folders have no size, so they stay in name order under that sort. Still to do: Size on a phone in a folder with several files.
