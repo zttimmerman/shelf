@@ -65,3 +65,35 @@ func TestGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestExceeds(t *testing.T) {
+	g := NewGrants(&config.Config{
+		Groups:  map[string][]string{"admins": {"alice"}, "family": {"alice", "bob"}},
+		Folders: []config.Folder{{Name: "media"}, {Name: "same"}, {Name: "private"}, {Name: "read"}, {Name: "nobody"}},
+		Rules: []config.Rule{
+			{Group: "family", Folder: "media", Access: config.Modify},
+			{Group: "family", Folder: "same", Access: config.Modify},
+			{Group: "admins", Folder: "private", Access: config.Modify},
+			{Group: "family", Folder: "read", Access: config.View},
+		},
+	})
+	for _, c := range []struct {
+		outer, inner string
+		view, modify bool
+	}{
+		{"media", "same", false, false},
+		{"media", "private", true, true},
+		{"private", "media", false, false},
+		{"media", "read", false, true},
+		{"read", "media", false, false},
+		{"media", "nobody", true, true},
+		{"nobody", "media", false, false},
+	} {
+		if got := g.Exceeds(c.outer, c.inner, View); got != c.view {
+			t.Errorf("Exceeds(%q, %q, view) = %v", c.outer, c.inner, got)
+		}
+		if got := g.Exceeds(c.outer, c.inner, Modify); got != c.modify {
+			t.Errorf("Exceeds(%q, %q, modify) = %v", c.outer, c.inner, got)
+		}
+	}
+}

@@ -78,6 +78,8 @@ An account's access is the union of the rules for its groups. No rule means no a
 
 <a id="nested-folders"></a>**Nested folders share access.** If one folder's directory lies inside another's, also through a link in its `path` or a mount, everything in it can be reached through the outer folder too. The inner folder's own rules do not protect it: whoever may view the outer folder may view all of it. Keep a private folder outside every folder that others may open.
 
+Shelf logs a `config warning` at start for each inner folder that some account can view or modify through the outer one against the inner folder's own rules, and then starts. It says nothing if the rules agree, or about modify access while `read_only` is on. It counts folders in the order of the file, from 1. No warning is not proof: Shelf notices folders that are nested on one filesystem, also when each is its own mount, but not two views of one disk (on Unraid, `/mnt/cache` or `/mnt/diskN` against `/mnt/user`), nor a mount deeper inside a folder that shows another one.
+
 **Logins match exactly**, including case. Write each one as Tailscale Serve sends it. Serve encodes a login that is not plain ASCII (RFC 2047): `zoë@example.com` arrives as `=?utf-8?q?zo=C3=AB@example.com?=`, and that is what the config must hold. After a refused sign-in, the [audit entry](audit.md) shows the login as it arrived, in `sub`.
 
 Ports are whole numbers from 1 to 65535. The public ports are the ones browsers see, on Tailscale Serve. The listen ports are the ones Serve forwards to.

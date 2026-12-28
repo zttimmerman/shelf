@@ -352,6 +352,60 @@ access = "view"
 	}
 }
 
+// TestWarnsOfNestedFolders: only nesting that widens somebody's access warns,
+// and Shelf starts either way (I1).
+func TestWarnsOfNestedFolders(t *testing.T) {
+	const inner = `
+[[folder]]
+name = "private"
+path = "%s"
+
+[[rules]]
+group  = "admins"
+folder = "private"
+access = "%s"
+`
+	const family = `
+[[rules]]
+group  = "family"
+folder = "private"
+access = "view"
+`
+	base := t.TempDir()
+	for name, c := range map[string]struct{ toml, want string }{
+		"family may not view it":        {fmt.Sprintf(inner, base, "modify"), "view"},
+		"same access":                   {fmt.Sprintf(inner, base, "modify") + family, ""},
+		"admins may not modify it":      {fmt.Sprintf(inner, base, "view") + family, "modify"},
+		"nobody modifies in read-only":  {"read_only", ""},
+		"apart, though rules are alike": {fmt.Sprintf(inner, t.TempDir(), "modify"), ""},
+	} {
+		toml := fmt.Sprintf(sample, base) + c.toml
+		if c.toml == "read_only" {
+			toml = "read_only = true\n" + fmt.Sprintf(sample, base) + fmt.Sprintf(inner, base, "view") + family
+		}
+		r := start(t, parsed(toml))
+		_ = r.stop()
+		var got []string
+		for _, l := range logLines(t, r.log.String()) {
+			if l["level"] == "WARN" {
+				got = append(got, fmt.Sprint(l["key"], ": ", l["problem"]))
+			}
+		}
+		if c.want == "" {
+			if len(got) > 0 {
+				t.Errorf("%s: %q, want no warning", name, got)
+			}
+			continue
+		}
+		if len(got) != 1 || !strings.HasPrefix(got[0], "folder.path: folder 2 is inside folder 1") || !strings.Contains(got[0], "may "+c.want) {
+			t.Errorf("%s: %q, want one warning about %s", name, got, c.want)
+		}
+		if strings.Contains(r.log.String(), base) || strings.Contains(r.log.String(), "private") {
+			t.Errorf("%s: the log holds a config value: %s", name, r.log)
+		}
+	}
+}
+
 func TestOwnConfigWarnsThenStarts(t *testing.T) {
 	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir()), config.Problem{Message: "owned by Shelf"}))
 	_ = r.stop()

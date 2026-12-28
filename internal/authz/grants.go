@@ -67,6 +67,16 @@ func (g *Grants) Allows(login, folder string, access Access) bool {
 // ceiling Landlock gets, not anyone's access.
 func (g *Grants) Modifiable(folder string) bool { return g.modifiable[folder] }
 
+// Exceeds reports whether some login has the access to outer but not to inner.
+func (g *Grants) Exceeds(outer, inner string, access Access) bool {
+	for login := range g.accounts {
+		if g.Allows(login, outer, access) && !g.Allows(login, inner, access) {
+			return true
+		}
+	}
+	return false
+}
+
 // Folders returns the names of the folders the login may view, in config
 // order.
 func (g *Grants) Folders(login string) []string {
