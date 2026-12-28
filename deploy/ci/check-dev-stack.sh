@@ -9,7 +9,9 @@
 #   - alice signs in and sees exactly her folders, with one audit line in the
 #     file and one on stdout; an unlisted login gets 403 and one refusal line
 #     (E01-REQ-13, E01-REQ-14, E01-REQ-21);
-#   - alice's folders list their sample files (E01-REQ-23), in the same session;
+#   - alice's folders list their sample files (E01-REQ-23), in the same session,
+#     and a search finds one, but not in another folder (E01-REQ-29,
+#     E01-REQ-30);
 #   - with --local, nothing answers on 127.0.0.1, where tailscaled forwards
 #     tailnet connections in production;
 #   - a client on another address gets "connection refused" from Shelf's app
@@ -124,7 +126,7 @@ want_no_errors() {
 }
 
 # want_home CURL... URL: alice's home page, with exactly her folders. It keeps
-# her session cookie for want_listing.
+# her session cookie for want_listing and want_search.
 want_home() {
 	local body links
 	body=$("$@" -c "$work/cookies" -w '\nstatus %{http_code}\n' 2>&1)
@@ -149,6 +151,23 @@ want_listing() {
 			ok "alice's listing of $folder shows ${file#*/}"
 		else
 			fail "alice's listing of $folder lacks ${file#*/} with its size: $body"
+		fi
+	done
+}
+
+# want_search CURL... ORIGIN: a search of documents finds its sample file, in
+# another case, and one of photos does not. It is also her want_home session.
+want_search() {
+	local origin=${*: -1} folder body
+	local row='<tr><td>welcome.txt</td><td>file</td><td><a href="/browse/documents">documents</a></td></tr>'
+	for folder in documents photos; do
+		body=$("${@:1:$#-1}" -b "$work/cookies" -w '\nstatus %{http_code}\n' "$origin/search/$folder?q=WELCOME" 2>&1)
+		if [[ $body == *$'\nstatus 200' && $folder == documents && $body == *"$row"* ]]; then
+			ok "alice's search of documents finds welcome.txt"
+		elif [[ $body == *$'\nstatus 200' && $folder == photos && $body == *"No names found"* ]]; then
+			ok "alice's search of photos finds nothing from documents"
+		else
+			fail "alice's search of $folder is wrong: $body"
 		fi
 	done
 }
@@ -215,6 +234,7 @@ with_docker() {
 
 	want_home curl "${curl_args[@]}" https://localhost/
 	want_listing curl "${curl_args[@]}" https://localhost
+	want_search curl "${curl_args[@]}" https://localhost
 	want_audit "after alice's requests" 1 0
 	if ! STANDIN_LOGIN=mallory@example.com STANDIN_NAME=Mallory "${compose[@]}" up --detach --no-deps standin >"$work/up.log" 2>&1 ||
 		! wait_ready curl "${curl_args[@]}" https://localhost/healthz; then
@@ -316,6 +336,7 @@ locally() {
 
 	want_home "${own[@]}" "https://localhost:$port/"
 	want_listing "${own[@]}" "https://localhost:$port"
+	want_search "${own[@]}" "https://localhost:$port"
 	want_audit "after alice's requests" 1 0
 	kill "${pids[1]}" && wait "${pids[1]}" 2>/dev/null
 	start_standin mallory@example.com

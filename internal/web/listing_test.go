@@ -183,14 +183,18 @@ func TestBadPaths(t *testing.T) {
 		`\`, `..\..\etc`, "%5c", "a%5cb", "..%5c", "..%5c..%5cetc", "C:%5c", "%5c%5cserver%5cshare",
 		"%ff", "a/%ff", "%c0%ae%c0%ae", "%c0%ae%c0%ae/etc/passwd", "..%c0%afetc", "%c1%9c", "%e0%80%ae%e0%80%ae/etc", "%f0%80%80%ae/etc", "%ed%a0%80",
 	} {
-		rec := e.do(request{login: alice, cookie: cookie, path: "/browse/media/" + p})
-		if rec.Code != 404 || rec.Header().Get("Location") != "" {
-			t.Errorf("%q: %d, Location %q", p, rec.Code, rec.Header().Get("Location"))
+		for _, path := range []string{"/browse/media/" + p, "/search/media/" + p + "?q=x", "/search/media/" + p} {
+			rec := e.do(request{login: alice, cookie: cookie, path: path})
+			if rec.Code != 404 || rec.Header().Get("Location") != "" {
+				t.Errorf("%q: %d, Location %q", path, rec.Code, rec.Header().Get("Location"))
+			}
 		}
 	}
-	for _, p := range []string{"/browse/..", "/browse/%2e%2e", "/browse/../etc", "/browse/%2fetc", "/browse/media%2f..%2fprivate", "/browse//etc"} {
-		if rec := e.do(request{login: alice, cookie: cookie, path: p}); rec.Code != 404 {
-			t.Errorf("%q: %d", p, rec.Code)
+	for _, p := range []string{"/..", "/%2e%2e", "/../etc", "/%2fetc", "/media%2f..%2fprivate", "//etc"} {
+		for _, path := range []string{"/browse" + p, "/search" + p + "?q=x"} {
+			if rec := e.do(request{login: alice, cookie: cookie, path: path}); rec.Code != 404 {
+				t.Errorf("%q: %d", path, rec.Code)
+			}
 		}
 	}
 	if len(e.files.calls) != 0 {

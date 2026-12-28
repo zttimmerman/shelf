@@ -3,7 +3,7 @@
 <p><a href="/">Home</a></p>
 <h1>{{.Name}}{{with .Path}}/{{.}}{{end}}</h1>
 {{with .Up}}<p><a class="up" href="{{.}}">Up</a></p>
-{{end}}<table class="listing">
+{{end}}{{template "search-form" .Search}}<table class="listing">
 <thead><tr>
 {{range .Columns}}<th scope="col"{{with .Sorted}} aria-sort="{{.}}"{{end}}>{{if .Path}}<a href="{{.Path}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th>
 {{end}}</tr></thead>

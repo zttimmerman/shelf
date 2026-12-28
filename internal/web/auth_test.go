@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"html"
@@ -93,6 +94,31 @@ type fakeLister struct {
 	dirs  map[string][]fsroot.Entry // by folder and path, as "media/a/b" or "media/."
 	err   error
 	calls []string
+
+	// A search finds what is in found that matches. during is called first, if
+	// set, and can end the search with an error.
+	found  fsroot.Found
+	during func(context.Context) error
+	limit  int // the last search's
+}
+
+func (f *fakeLister) Search(ctx context.Context, folder, path string, limit int, match func(string) bool) (fsroot.Found, error) {
+	f.calls = append(f.calls, "search "+folder+"/"+path)
+	f.limit = limit
+	if _, ok := f.dirs[folder+"/"+path]; !ok && path != "." {
+		return fsroot.Found{}, fsroot.ErrNotFound
+	}
+	out := f.found
+	out.Matches = nil
+	for _, m := range f.found.Matches {
+		if match(m.Name) {
+			out.Matches = append(out.Matches, m)
+		}
+	}
+	if f.during != nil {
+		return out, f.during(ctx)
+	}
+	return out, f.err
 }
 
 func (f *fakeLister) List(folder, path string) ([]fsroot.Entry, error) {
@@ -142,6 +168,7 @@ type request struct {
 	cookie       string // no cookie if empty
 	peer         string
 	header       http.Header
+	ctx          context.Context // the background one if nil
 }
 
 func (e *env) do(q request) *httptest.ResponseRecorder {
@@ -165,6 +192,9 @@ func (e *env) do(q request) *httptest.ResponseRecorder {
 	}
 	if q.cookie != "" {
 		r.AddCookie(session.Session{ID: q.cookie}.Cookie())
+	}
+	if q.ctx != nil {
+		r = r.WithContext(q.ctx)
 	}
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, r)
@@ -458,6 +488,8 @@ func TestHiddenFolderLooksMissing(t *testing.T) {
 		"/browse/private", "/browse/undefined", "/browse/a%2Fb", "/browse/Media", "/none",
 		"/browse/private/sub", "/browse/private/none", "/browse/private/%ff", "/browse/undefined/sub", // not bob's
 		"/browse/media/none", "/browse/media/%ff", "/browse/media/", "/browse/media/a/../b", // bob's folder
+		"/search/private?q=secret", "/search/undefined?q=secret", "/search/private/sub?q=secret", "/search/private?q=", "/search/private/%ff?q=x",
+		"/search/media/none?q=x", "/search/media/%ff?q=x", "/search/media/?q=x", "/search/Media?q=x",
 	} {
 		rec := e.do(request{login: bob, cookie: cookie, path: path})
 		id := e.lastID(t)
@@ -473,7 +505,7 @@ func TestHiddenFolderLooksMissing(t *testing.T) {
 			t.Errorf("answers differ:\n%s\n%s", answers[0], a)
 		}
 	}
-	if want := []string{"media/none"}; !slices.Equal(e.files.calls, want) {
+	if want := []string{"media/none", "search media/none"}; !slices.Equal(e.files.calls, want) {
 		t.Errorf("fsroot was asked for %q, want %q", e.files.calls, want)
 	}
 }
@@ -585,6 +617,8 @@ var routeSamples = map[string]string{
 	"GET /browse/{folder}":           "/browse/media",
 	"GET /browse/{folder}/{path...}": "/browse/media/sub",
 	"GET /healthz":                   "/healthz",
+	"GET /search/{folder}":           "/search/media?q=x",
+	"GET /search/{folder}/{path...}": "/search/media/sub?q=x",
 	"GET /static/{name}":             "/static/shelf.css",
 }
 
@@ -613,8 +647,8 @@ func TestEveryRoutePassesPageCheck(t *testing.T) {
 			}
 		}
 	}
-	if pages < 3 {
-		t.Errorf("%d HTML pages checked, want the home, folder and subfolder pages at least", pages)
+	if pages < 5 {
+		t.Errorf("%d HTML pages checked, want the home, folder, subfolder and two search pages at least", pages)
 	}
 }
 
@@ -638,6 +672,7 @@ func TestNoSecretsAfterSignIn(t *testing.T) {
 	bodies := ""
 	for _, q := range []request{
 		{login: alice, cookie: id}, {login: alice, cookie: id, path: "/browse/media"}, {login: alice, cookie: id, path: "/browse/none"},
+		{login: alice, cookie: id, path: "/search/media?q=x"},
 		{login: alice, cookie: id, path: "/" + id}, {login: bob, cookie: id},
 	} {
 		bodies += e.do(q).Body.String()

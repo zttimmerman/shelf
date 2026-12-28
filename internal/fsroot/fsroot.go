@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-// ErrNotFound is what List answers for a path that is not a directory inside
-// the folder, whatever the reason: it is a bad path, it is missing, it is a
-// file, or a link in it leads out (threats I1, I5).
+// ErrNotFound is what List and Search answer for a path that is not a directory
+// inside the folder, whatever the reason: it is a bad path, it is missing, it
+// is a file, or a link in it leads out (threats I1, I5).
 var ErrNotFound = errors.New("not found")
 
 // Folder is a folder to open.
@@ -121,12 +121,21 @@ type Entry struct {
 // particular order. p is a ValidPath. Any error but ErrNotFound is a fault on
 // the server.
 func (r *Roots) List(name, p string) ([]Entry, error) {
-	if !ValidPath(p) {
-		return nil, ErrNotFound
+	root, err := r.at(name, p)
+	if err != nil {
+		return nil, err
 	}
-	for _, f := range r.folders {
-		if f.Name == name {
-			return list(f.root, p)
+	return list(root, p)
+}
+
+// at returns the named folder's root, or ErrNotFound if there is none or p is
+// not a ValidPath.
+func (r *Roots) at(name, p string) (*os.Root, error) {
+	if ValidPath(p) {
+		for _, f := range r.folders {
+			if f.Name == name {
+				return f.root, nil
+			}
 		}
 	}
 	return nil, ErrNotFound
@@ -165,14 +174,22 @@ func list(root *os.Root, p string) ([]Entry, error) {
 }
 
 func entry(name string, info fs.FileInfo) Entry {
-	e := Entry{Name: name, Kind: Other, ModTime: info.ModTime()}
-	switch {
-	case info.IsDir():
-		e.Kind = Dir
-	case info.Mode().IsRegular():
-		e.Kind, e.Size = File, info.Size()
+	e := Entry{Name: name, Kind: kind(info.Mode()), ModTime: info.ModTime()}
+	if e.Kind == File {
+		e.Size = info.Size()
 	}
 	return e
+}
+
+// kind is the kind of anything but a link.
+func kind(m fs.FileMode) Kind {
+	switch {
+	case m.IsDir():
+		return Dir
+	case m.IsRegular():
+		return File
+	}
+	return Other
 }
 
 // listError sorts an error into ErrNotFound or a fault.

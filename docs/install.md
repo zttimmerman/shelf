@@ -129,6 +129,7 @@ Record the results in the Notes of story 1.7 (`_bmad-output/initiative-shelf-v1/
 | `/config` (E01-REQ-55) | `ls -A /mnt/user/appdata/shelf` after a restart | `shelf.toml`, `state`, `tailscale` |
 | Memory (E01-REQ-38) | Command E, after 5 idle minutes | 100000 kB or less |
 | Listing time (E01-REQ-28, OKR-5) | See below | `duration_ms` 2000 or less |
+| Search time (E01-REQ-32) | See below | `duration_ms`. Over 2000, also tell the architect: Shelf may need an index |
 | Sorting (E01-REQ-24) | On your phone, open a folder and tap **Name**, **Size** and **Modified**, each twice. Open a subfolder, then **Up** | The order changes each time, folders stay first, and the order stays when you move |
 | Either process ends (E01-REQ-34) | `docker exec shelf sh -c 'kill -9 $(pidof tailscaled)'`. Start the container again, then the same with `shelf` | The container stops each time |
 | Unraid's own Tailscale (E01-REQ-57) | See below | What you found, with the Unraid version |
@@ -165,6 +166,14 @@ Then read the last request line for a listing below the top of a folder, and not
 ```sh
 docker logs shelf 2>&1 | grep '"route":"GET /browse/{folder}/{path...}"' | tail -n 1
 ```
+
+**Search time (E01-REQ-32).** Search once only: the server keeps in memory what it has read, so a second search is faster. Do it after a quiet time, such as first thing in the morning, when neither Shelf nor anything else has been reading the folder. Open the top of your largest folder and search for `zzqqxxzz`, a text that no name contains, so that the search reads the whole folder. Right after it, before any other search, read its request line:
+
+```sh
+docker logs shelf 2>&1 | grep '"route":"GET /search/{folder}"' | tail -n 1
+```
+
+Note its `duration_ms` and roughly how many files the folder holds in the Notes of story 1.9 (`story-search-file-names-across-a-folder-and-its-subfolders.md`, in the same place). If the page says that the search stopped after 10 seconds, record "stopped after 10 seconds" as well.
 
 **Unraid's own Tailscale (E01-REQ-57).** The question is whether Unraid's per-container **Use Tailscale** option can serve ports 443 and 8443 to Shelf's listeners, `127.0.0.2:8080` and `127.0.0.2:8443`. If it can, Shelf's image may not need Tailscale at all; that is for the architect to decide. Try it on a second, temporary container with its own copy of the appdata folder (without `tailscale/`), never on the real one. Record whether it starts with the template's Extra Parameters, what `docker exec <name> tailscale serve status` shows, whether a second port survives a restart, and the Unraid version. Then delete that container, its folder and its device in the admin console.
 

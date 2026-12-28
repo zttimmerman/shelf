@@ -78,6 +78,25 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 
 **Errors.** A bad path, a missing directory, a file, a link that leads out and a folder the account may not see all get the same 404 (threats I1, I5). A directory the server cannot read, because of its permissions or a disk error, gets 500. The log then holds the cause under the request ID, without the path.
 
+## Search
+
+`GET /search/{folder}` and `/search/{folder}/{path...}` look for a query in the names of files and folders, in that directory and in everything below it. The query is `?q=`. The search box on every listing leads there, and the page says which directory was searched. It never looks inside files.
+
+**Matching.** A name matches if it contains the query, whatever the case of either. Spaces around the query do not count. An accented letter can be stored as one character or as two, and the two forms do not match each other. A missing or empty query shows the page with its search box and reads nothing, so it does not say whether the directory exists.
+
+**Results.** Each one shows its name, its type and its location, which links to the listing of the directory it is in. A folder also links to its own listing. They are sorted by location, then by name. The searched directory itself is not a result.
+
+**Reading.** Every search walks the directories through `internal/fsroot`; there is no index. It reads them level by level, so what is near the start is found first. A search has the same access check, path rules and errors as a [listing](#listings).
+
+**Links.** The walk never goes down through a symbolic link, so a loop cannot extend it. A link whose own name matches is a result only if it leads to something inside the named folder. Unlike a listing, a search does not show the others. The directory it starts from may be reached through a link, as in a listing.
+
+**Limits (threat D2).** A search stops at 500 results or after 10 seconds. The page then shows what was found, and says that the results are partial. Shelf cannot interrupt a disk read that hangs, so one can take a search past the 10 seconds.
+
+**In the log.** The `request` line gives a search's time, in `duration_ms`. These lines have the same request ID, and never the query or a path:
+
+- `search canceled` (INFO): the browser went away, so the walk stopped. The request's status is then 503, which nobody received.
+- `search could not read some folders` (WARN): how many, and the first cause. The page says so too, and shows the other results. If it is the starting directory that cannot be read, the answer is 500, as for a listing.
+
 ## Routes
 
 | Listener | Method | Pattern | Access | Change |
@@ -85,6 +104,8 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 | app | GET | `/{$}`: the home page, which lists the account's folders | `signed-in` | no |
 | app | GET | `/browse/{folder}`: the [listing](#listings) of the folder's top directory | `view` | no |
 | app | GET | `/browse/{folder}/{path...}`: the listing of a directory below it | `view` | no |
+| app | GET | `/search/{folder}`: a [search](#search) of the whole folder | `view` | no |
+| app | GET | `/search/{folder}/{path...}`: a search of a directory below its top | `view` | no |
 | app | GET | `/healthz` | `public` | no |
 | app | GET | `/static/{name}` | `public` | no |
 
