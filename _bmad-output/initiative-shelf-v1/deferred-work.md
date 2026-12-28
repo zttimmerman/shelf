@@ -16,7 +16,3 @@
 - source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-sign-in-and-browse/tickets/story-shelf-runs-as-one-container-on-unraid-7-plan.md`
   summary: The epic (E01-REQ-37 and its done criteria) and story 1.7 (E01-REQ-37 and its Verification row) still say the image is at most 60 MB; the author raised the limit to 150 MB unpacked on 2026-12-25.
   evidence: The spine, the stand-in ADR and `deploy/ci/check-image.sh` use 150 MB. The build workflow never edits ticket files, so the tickets need the author's or the product owner's edit.
-
-- source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-sign-in-and-browse/tickets/story-browse-and-sort-a-permitted-folder-plan.md`
-  summary: Decide whether Shelf should warn, or refuse to start, when one served folder sits inside another.
-  evidence: An account with only the outer folder can browse the inner one through it (`/browse/media/private`), whatever the inner folder's rules say (threat I1). `docs/config.md` says so since story 1.8, but nothing checks it; `lineage` in `internal/fsroot/private.go` already gives what a check needs.

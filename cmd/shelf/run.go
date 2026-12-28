@@ -81,6 +81,7 @@ func run(ctx context.Context, log *slog.Logger, load loader, at paths, restrict 
 		return errRefused
 	}
 	defer func() { _ = roots.Close() }() // only read from
+	warnNested(log, cfg, roots)
 
 	// Closed when run returns, after both listeners have stopped, so no entry
 	// is written without the lock.
@@ -168,6 +169,37 @@ func folders(cfg *config.Config) []fsroot.Folder {
 		out[i] = fsroot.Folder{Name: f.Name, Path: f.Path, Writable: grants.Modifiable(f.Name) && !cfg.ReadOnly}
 	}
 	return out
+}
+
+// warnNested warns of each folder that some account gets more access to through
+// a folder around it than its own rules give (threat I1). It is legal, so it
+// does not stop Shelf.
+func warnNested(log *slog.Logger, cfg *config.Config, roots *fsroot.Roots) {
+	nested, err := roots.Nested()
+	if err != nil {
+		logProblem(log, slog.LevelWarn, "config warning", config.Problem{
+			Key: "folder.path", Message: "cannot check whether one folder is inside another: " + err.Error(),
+		})
+		return
+	}
+	grants := authz.NewGrants(cfg)
+	for _, n := range nested {
+		outer, inner := cfg.Folders[n.Outer].Name, cfg.Folders[n.Inner].Name
+		var more string
+		switch {
+		case grants.Exceeds(outer, inner, authz.View):
+			more = "view"
+		case !cfg.ReadOnly && grants.Exceeds(outer, inner, authz.Modify):
+			more = "modify"
+		default:
+			continue
+		}
+		o, i := strconv.Itoa(n.Outer+1), strconv.Itoa(n.Inner+1)
+		logProblem(log, slog.LevelWarn, "config warning", config.Problem{
+			Key:     "folder.path",
+			Message: "folder " + i + " is inside folder " + o + ", or is the same directory: an account that may " + more + " folder " + o + " can " + more + " folder " + i + " through it, against folder " + i + "'s own rules",
+		})
+	}
 }
 
 // logProblem logs one config problem on one line. It holds no config values.
