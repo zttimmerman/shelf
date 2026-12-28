@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"net/http"
 	"net/url"
 	"path"
@@ -14,9 +15,11 @@ import (
 	assets "github.com/zttimmerman/shelf/web"
 )
 
-// Lister lists one directory of a named folder. *fsroot.Roots is the real one.
+// Lister reads named folders: one directory, or a search of everything below
+// one. *fsroot.Roots is the real one.
 type Lister interface {
 	List(folder, path string) ([]fsroot.Entry, error)
+	Search(ctx context.Context, folder, path string, limit int, match func(name string) bool) (fsroot.Found, error)
 }
 
 // The sort keys, as in the address.
@@ -134,9 +137,14 @@ func (o order) sort(entries []fsroot.Entry) {
 
 // browsePath is the escaped address of a directory's page. p is a valid path in
 // the folder, or "." for the folder itself.
-func browsePath(folder, p string) string {
+func browsePath(folder, p string) string { return dirPath("/browse/", folder, p) }
+
+// searchPath is the escaped address of a search of the same directory.
+func searchPath(folder, p string) string { return dirPath("/search/", folder, p) }
+
+func dirPath(route, folder, p string) string {
 	// PathEscape, because html/template leaves ? and # in a path alone.
-	out := "/browse/" + url.PathEscape(folder)
+	out := route + url.PathEscape(folder)
 	if p == "." {
 		return out
 	}
@@ -150,7 +158,7 @@ func browsePath(folder, p string) string {
 func folderData(folder, p string, o order, entries []fsroot.Entry) assets.FolderData {
 	o.sort(entries)
 	page := browsePath(folder, p)
-	d := assets.FolderData{Name: folder, Columns: []assets.Column{
+	d := assets.FolderData{Name: folder, Search: assets.SearchForm{Action: searchPath(folder, p)}, Columns: []assets.Column{
 		o.column("Name", byName, page), {Name: "Type"}, o.column("Size", bySize, page), o.column("Modified", byTime, page),
 	}}
 	if p != "." {
@@ -158,8 +166,7 @@ func folderData(folder, p string, o order, entries []fsroot.Entry) assets.Folder
 		d.Up = browsePath(folder, path.Dir(p)) + o.query()
 	}
 	for _, e := range entries {
-		// html/template escapes markup, but passes invalid UTF-8 on.
-		x := assets.Entry{Name: strings.ToValidUTF8(e.Name, "\uFFFD"), Kind: string(e.Kind)}
+		x := assets.Entry{Name: shown(e.Name), Kind: string(e.Kind)}
 		// A name that no valid path can hold is shown without a link.
 		if e.Kind == fsroot.Dir && fsroot.ValidPath(e.Name) {
 			x.Path = browsePath(folder, path.Join(p, e.Name)) + o.query()
@@ -175,6 +182,10 @@ func folderData(folder, p string, o order, entries []fsroot.Entry) assets.Folder
 	}
 	return d
 }
+
+// shown is a name or a query as a page shows it. html/template escapes markup,
+// but passes invalid UTF-8 on.
+func shown(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
 
 // sizeText is a size in decimal units, as disk makers count: 1 kB is 1000 B.
 func sizeText(n int64) string {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -168,5 +169,88 @@ func TestBrowseManyFiles(t *testing.T) {
 	}
 	if n := strings.Count(body, "<td>file</td>"); code != 200 || n != 1000 {
 		t.Errorf("%d, %d files listed", code, n)
+	}
+}
+
+// TestSearchRealFolders: a search finds what is in the folder, at any depth,
+// and nothing else (threats T1, T2, I1, I5).
+func TestSearchRealFolders(t *testing.T) {
+	base := t.TempDir()
+	media, private := filepath.Join(base, "media"), filepath.Join(base, "private")
+	do(t,
+		os.MkdirAll(filepath.Join(media, "2024", "trip", "Beach"), 0o700),
+		os.MkdirAll(filepath.Join(private, "beach-"+secret), 0o700),
+		os.WriteFile(filepath.Join(media, "2024", "trip", "Beach", "beach.jpg"), nil, 0o600),
+		os.WriteFile(filepath.Join(media, "<img src=x onerror=alert(1)>.jpg"), nil, 0o600),
+		os.WriteFile(filepath.Join(private, "beach-"+secret, "beach.jpg"), nil, 0o600),
+		os.Symlink("../private", filepath.Join(media, "beach-private")),
+		os.Symlink("../private", filepath.Join(media, "other")),
+		os.Symlink("/etc", filepath.Join(media, "beach-etc")),
+		os.Symlink("/etc", filepath.Join(media, "2024", "etc")),
+		os.Symlink(".", filepath.Join(media, "beach-loop")),
+	)
+	open := browser(t, base)
+	const (
+		folder = `<tr><td><a href="/browse/media/2024/trip/Beach">Beach</a></td><td>folder</td><td><a href="/browse/media/2024/trip">media/2024/trip</a></td></tr>`
+		file   = `<tr><td>beach.jpg</td><td>file</td><td><a href="/browse/media/2024/trip/Beach">media/2024/trip/Beach</a></td></tr>`
+		loop   = `<tr><td><a href="/browse/media/beach-loop">beach-loop</a></td><td>folder</td><td><a href="/browse/media">media</a></td></tr>`
+		markup = `<tr><td>&lt;img src=x onerror=alert(1)&gt;.jpg</td><td>file</td><td><a href="/browse/media">media</a></td></tr>`
+	)
+	for _, c := range []struct {
+		path string
+		want []string
+	}{
+		{"media?q=beach", []string{loop, folder, file}},
+		{"media?q=+BEACH%20", []string{loop, folder, file}},
+		{"media/2024?q=beach", []string{folder, file}},
+		{"media/2024/trip/Beach?q=beach", []string{file}},
+		{"media?q=beach.jpg", []string{file}},
+		{"media?q=onerror", []string{markup}},
+		{"media?q=passwd", nil}, // in /etc
+		{"media?q=" + secret, nil},
+	} {
+		code, body := open("bob", "/search/"+c.path)
+		var got []string
+		for l := range strings.Lines(body) {
+			if strings.HasPrefix(l, "<tr><td>") {
+				got = append(got, strings.TrimSpace(l))
+			}
+		}
+		if code != 200 || !slices.Equal(got, c.want) || strings.Contains(body, "Partial") {
+			t.Errorf("%s: %d, rows\n%s\nwant\n%s", c.path, code, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+		}
+	}
+
+	if code, body := open("alice", "/search/private?q=beach"); code != 200 || strings.Count(body, "<tr><td>") != 2 {
+		t.Errorf("alice in her own folder: %d", code)
+	}
+	for _, p := range []string{
+		"private", "private/beach-" + secret, "none", // not bob's
+		"media/other", "media/beach-private", "media/beach-etc", "media/2024/etc", "media/2024/etc/ssl",
+		"media/2024/trip/Beach/beach.jpg", "media/none", "media/", "media/2024/", "media//2024",
+		"media/..", "media/%2e%2e", "media/%2e%2e/private", "media/%252e%252e", "media/%252e%252e/private", "media/../private",
+		"media/..%2fprivate", "media/%2fetc", "media/2024%2f..%2f..%2fprivate", "media/..%5cprivate", "media/2024%00",
+		"media/%c0%ae%c0%ae/private", "media/%EF%BC%8E%EF%BC%8E/private", "media/%E2%80%A5/private",
+	} {
+		if code, body := open("bob", "/search/"+p+"?q=beach"); code != 404 || strings.Contains(body, secret) {
+			t.Errorf("bob searches %s: %d", p, code)
+		}
+	}
+}
+
+func TestSearchManyMatches(t *testing.T) {
+	base := t.TempDir()
+	do(t, os.Mkdir(filepath.Join(base, "private"), 0o700))
+	for i := range 2000 {
+		dir := filepath.Join(base, "media", fmt.Sprint(i%4))
+		do(t, os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, fmt.Sprintf("photo-%04d.jpg", i)), nil, 0o600))
+	}
+	open := browser(t, base)
+	for query, want := range map[string]int{"photo": 500, "photo-1": 500, "photo-01": 100} {
+		code, body := open("alice", "/search/media?q="+query)
+		partial := strings.Contains(body, "Partial results: the search stopped at 500 results.")
+		if n := strings.Count(body, "<td>file</td>"); code != 200 || n != want || partial != (want == 500) {
+			t.Errorf("%s: %d, %d results, partial %v", query, code, n, partial)
+		}
 	}
 }

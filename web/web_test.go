@@ -25,10 +25,19 @@ var samples = map[string][]any{
 	},
 	PageFolder: {FolderData{Name: "media"}, FolderData{
 		Name: evil, Path: evil, Up: "/browse/" + evil,
+		Search:  SearchForm{Action: "javascript:alert(1)", Query: evil},
 		Columns: []Column{{Name: evil, Path: "javascript:alert(1)", Sorted: evil}, {Name: evil}},
 		Entries: []Entry{
 			{Name: evil, Path: "/browse/" + evil, Kind: evil, Size: evil, Time: evil, TimeText: evil},
 			{Name: evil, Path: "javascript:alert(1)"}, {Name: `<img src=x onerror=alert(1)>.jpg`},
+		},
+	}},
+	PageSearch: {SearchData{Name: "media"}, SearchData{Name: "media", Search: SearchForm{Query: evil}}, SearchData{
+		Name: evil, Path: evil, Browse: "/browse/" + evil, Notices: []string{evil},
+		Search: SearchForm{Action: "/search/" + evil, Query: evil},
+		Results: []Result{
+			{Name: evil, Path: "/browse/" + evil, Kind: evil, Dir: evil, DirPath: "/browse/" + evil},
+			{Name: evil, Path: "javascript:alert(1)", Dir: evil, DirPath: "javascript:alert(1)"}, {Name: evil, Dir: evil},
 		},
 	}},
 	PageError: {ErrorData{Status: "Not Found", RequestID: "ABC"}, ErrorData{Status: evil, RequestID: evil}},

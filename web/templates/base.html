@@ -13,3 +13,9 @@
 {{block "content" .}}{{end}}
 </body>
 </html>
+{{define "search-form"}}<form class="search" role="search" method="get" action="{{.Action}}">
+<label for="q">Search names in this folder and its subfolders</label>
+<input id="q" type="search" name="q" value="{{.Query}}">
+<button>Search</button>
+</form>
+{{end}}

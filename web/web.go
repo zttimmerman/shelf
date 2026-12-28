@@ -139,6 +139,7 @@ func Pages() []string {
 const (
 	PageHome   = "home"   // HomeData
 	PageFolder = "folder" // FolderData
+	PageSearch = "search" // SearchData
 	PageError  = "error"  // ErrorData
 )
 
@@ -160,6 +161,7 @@ type FolderData struct {
 	Name    string // the folder's
 	Path    string // the directory's, inside the folder; empty at its top
 	Up      string // the parent directory's page; empty at the top
+	Search  SearchForm
 	Columns []Column
 	Entries []Entry
 }
@@ -183,6 +185,35 @@ type Entry struct {
 	Size     string
 	Time     string // RFC 3339, for shelf.js
 	TimeText string
+}
+
+// SearchForm is the search box. Action is the search address of the directory
+// it searches, already escaped, and Query is what the box holds.
+type SearchForm struct {
+	Action string
+	Query  string
+}
+
+// SearchData is a search of one directory and everything below it. Every path
+// in it is already escaped.
+type SearchData struct {
+	Name    string // the folder's
+	Path    string // the directory's, inside the folder; empty at its top
+	Browse  string // the directory's page
+	Search  SearchForm
+	Notices []string // why the results may not be all there is
+	Results []Result
+}
+
+// Result is one row of the results. Path is a folder's own page, and is empty
+// for anything that has none. Dir is the directory it is in, with the folder's
+// name, and DirPath that directory's page, or empty if no address can hold it.
+type Result struct {
+	Name    string
+	Path    string
+	Kind    string
+	Dir     string
+	DirPath string
 }
 
 // ErrorData is the error page. It has no place for a detail (INV-14).

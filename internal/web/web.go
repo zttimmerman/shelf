@@ -33,8 +33,10 @@ func Routes(o Options) *authz.Registry {
 		CSRF:      CSRF(o.Config.AppOrigin(), csrfToken),
 	})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/{$}", Access: authz.SignedIn, Handler: http.HandlerFunc(a.home)})
-	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}", Access: authz.View, Handler: http.HandlerFunc(a.folder)})
-	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}/{path...}", Access: authz.View, Handler: http.HandlerFunc(a.subfolder)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}", Access: authz.View, Handler: top(a.list)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}/{path...}", Access: authz.View, Handler: below(a.list)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/search/{folder}", Access: authz.View, Handler: top(a.search)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/search/{folder}/{path...}", Access: authz.View, Handler: below(a.search)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/healthz", Access: authz.Public, Handler: http.HandlerFunc(healthz)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: assets.StaticPrefix + "{name}", Access: authz.Public, Handler: assets.StaticHandler()})
 	return g
