@@ -145,6 +145,14 @@ func run(ctx context.Context, log *slog.Logger, load loader, at paths, restrict 
 	case result = <-failed:
 		log.Error("listener failed", "error", result.Error())
 	}
+	stop(ctx, log, servers, []net.Listener{appLn, filesLn})
+	return result
+}
+
+// stop shuts the servers down and closes their listeners. Shutdown closes only
+// a listener that Serve has already registered, and the goroutine that calls
+// Serve may not have run yet.
+func stop(ctx context.Context, log *slog.Logger, servers []*http.Server, listeners []net.Listener) {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -157,7 +165,9 @@ func run(ctx context.Context, log *slog.Logger, load loader, at paths, restrict 
 		})
 	}
 	wg.Wait()
-	return result
+	for _, ln := range listeners {
+		_ = ln.Close() // usually closed already
+	}
 }
 
 // folders are the config's folders. Landlock lets Shelf change one only if a

@@ -198,6 +198,30 @@ func TestStartsFast(t *testing.T) {
 	}
 }
 
+// TestStopBeforeServe stops servers whose Serve has not run yet, as when Shelf
+// is told to stop just after it starts. Both ports must be closed.
+func TestStopBeforeServe(t *testing.T) {
+	log := reqlog.New(io.Discard)
+	var servers []*http.Server
+	var listeners []net.Listener
+	for _, name := range []string{"app", "files"} {
+		ln, err := listen(t.Context(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		servers = append(servers, newServer(log, name, nil, http.NotFoundHandler()))
+		listeners = append(listeners, ln)
+	}
+	stop(t.Context(), log, servers, listeners)
+	for i, ln := range listeners {
+		if c, err := net.Dial("tcp", ln.Addr().String()); err == nil {
+			_ = c.Close()
+			t.Errorf("listener %d is still open after stopping", i)
+		}
+	}
+}
+
 // TestNotOnTailscaledForwardAddress dials 127.0.0.1, where tailscaled forwards
 // tailnet ports that Serve does not handle (INV-10, threat S1).
 func TestNotOnTailscaledForwardAddress(t *testing.T) {
