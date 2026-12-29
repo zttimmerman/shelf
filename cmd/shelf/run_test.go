@@ -266,6 +266,8 @@ func TestRefusesBadConfig(t *testing.T) {
 		{"no auth mode", edit("auth_mode = \"tailscale\"\n", ""), "auth_mode"},
 		{"empty trusted proxies", edit(`["127.0.0.1"]`, "[]"), "trusted_proxies"},
 		{"proxy not loopback", edit("127.0.0.1", "10.0.0.5"), "trusted_proxies"},
+		{"proxy that Serve never uses", edit("127.0.0.1", "::1"), "trusted_proxies"},
+		{"login that Serve never sends", edit("alice@example.com", "zoë@example.com"), "groups"},
 		{"same listener ports", "app_listen_port = 8443\n" + good, "app_listen_port"},
 		{"app port equals files port", "app_port = 8443\n" + good, "app_port"},
 		{"bad app port", "app_port = 0\n" + good, "app_port"},

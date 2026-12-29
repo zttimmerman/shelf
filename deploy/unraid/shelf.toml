@@ -13,7 +13,8 @@ trusted_proxies = ["127.0.0.1"]
 files_port      = 8443
 
 [groups]
-# Your Tailscale login, exactly as the admin console shows it.
+# Your Tailscale login, exactly as the admin console shows it. A login that is
+# not plain ASCII needs its encoded form instead: see docs/config.md.
 admins = ["alice@example.com"]
 
 # One [[folder]] for each /data/... path in the template.

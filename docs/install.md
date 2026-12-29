@@ -42,14 +42,14 @@ nano $dir/shelf.toml
 In `shelf.toml`, set:
 
 - `host`: the device's full Tailscale name. The template names the device `shelf`, so this is `shelf.` plus your tailnet's name from the admin console's **DNS** page;
-- `admins`: your Tailscale login, exactly as the admin console shows it;
+- `admins`: your Tailscale login, exactly as the admin console shows it. If it is not plain ASCII, it needs its [encoded form](config.md#logins);
 - one `[[folder]]` and its `[[rules]]` for each folder you want to see. [config.md](config.md) describes every key.
 
 Leave `trusted_proxies`, `files_port`, `app_port` and the listen ports as they are: the container sets up Serve for those ports.
 
 | In `/config` | Owner | Mode | What it is |
 |---|---|---|---|
-| the folder itself | root | 0755 | If Shelf's user owned it, a bug in Shelf could put another `shelf.toml` in place |
+| the folder itself | root | 0755 | If Shelf's user owned it, a bug in Shelf could put another `shelf.toml` in place. Shelf logs a `config warning` at start if its user can |
 | `shelf.toml` | root | 0644 | The access rules. Shelf reads them and can never change them |
 | `state/` | 99:100 | 0700 | Shelf's own files: for now, the [audit log](audit.md) |
 | `tailscale/` | 99:100 | 0700 | Tailscale's state. Keep it private: with a copy, someone else can act as this device |
