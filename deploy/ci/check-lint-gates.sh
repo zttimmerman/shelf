@@ -5,8 +5,8 @@
 # (deploy/ci/pins.txt, for go.mod, go.sum, the Dockerfiles and the workflows),
 # and the repo tree (files, directives, imports and suppressions that build tags
 # or odd paths would hide from lint).
-# docs/ci-gates.md lists every check. Changes to this script, its fixtures,
-# pins.txt or .golangci.yml need the author's review.
+# docs/ci-gates.md lists every check. A pull request that changes this script,
+# its fixtures, pins.txt or .golangci.yml names each gate it loosens.
 #
 # Each deploy/ci/lint-fixtures/*.go.txt starts with a header line:
 #   // lint-gate: target=<path in repo> expect=<what> [setup=unlisted-module] [match=<text>]
@@ -40,12 +40,12 @@ lint=${GOLANGCI_LINT:-golangci-lint}
 fails=0
 
 # SHA-256 of .golangci.yml. Every rule, exclusion and setting in it is a gate,
-# so any edit must update this hash, and that change needs the author's review.
-golangci_sha256=95cbde635908a0e414f975cd40d955d5bb282d57b23c796c979b14cc521c2b05
+# so any edit must update this hash: that line in a diff is the signal.
+golangci_sha256=92cd6807955423474a4006d3d275d775766c8dbc484306401d336a8faddc2ce1
 
 # The one file that may import unsafe and make raw syscalls (Landlock ADR), and
 # its SHA-256. Lint's exclusions for it go by path, so this hash is what keeps
-# other code out of it: any edit must update it, and needs the author's review.
+# other code out of it: any edit must update it.
 raw_syscall_file=internal/fsroot/landlock_syscall.go
 raw_syscall_sha256=ade3a2ed87173d1fa036fb72ab2f442da5a5f21f9696eae257f5a00de02e085d
 
@@ -128,7 +128,7 @@ config_pin_check() {
 	if [[ $sum == "$golangci_sha256" ]]; then
 		ok ".golangci.yml matches its pinned SHA-256"
 	else
-		fail ".golangci.yml SHA-256 is $sum, pinned $golangci_sha256: a lint-gate change must update golangci_sha256 in deploy/ci/check-lint-gates.sh, and needs the author's review"
+		fail ".golangci.yml SHA-256 is $sum, pinned $golangci_sha256: a lint-gate change must update golangci_sha256 in deploy/ci/check-lint-gates.sh, and its pull request names each gate it loosens"
 	fi
 	return $_bad
 }
@@ -539,7 +539,7 @@ tree_check() {
 		if [[ $sum == "$raw_syscall_sha256" ]]; then
 			ok "tree: $raw_syscall_file matches its pinned SHA-256"
 		else
-			fail "$raw_syscall_file: SHA-256 is $sum, pinned $raw_syscall_sha256: an edit to the one file with raw syscalls must update raw_syscall_sha256 in deploy/ci/check-lint-gates.sh, and needs the author's review"
+			fail "$raw_syscall_file: SHA-256 is $sum, pinned $raw_syscall_sha256: an edit to the one file with raw syscalls must update raw_syscall_sha256 in deploy/ci/check-lint-gates.sh, and its pull request says why"
 		fi
 	fi
 

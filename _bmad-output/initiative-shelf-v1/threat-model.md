@@ -1,16 +1,16 @@
 ---
 title: "Shelf — Threat Model (design-time)"
 template: security-review
-version: 1.4.3
+version: 1.5.0
 status: draft
 created: "2026-12-05"
-updated: "2026-12-25"
+updated: "2026-12-29"
 methods: [STRIDE]
 ---
 
 # Shelf — Threat Model (design-time)
 
-> There is no code yet, so every row is **unverified**: each one names the planned control, the invariant that enforces it (`docs/security-invariants.md`), and the check that will move it to `pass`. The Architect should revisit this after the architecture document and again before v1 ships.
+> E01 is built, and its 17 rows have checks that run on every build ([Checked in E01](#checked-in-e01)). Every other row is still **unverified**: it names the planned control, the invariant that enforces it (`docs/security-invariants.md`), and the check that will move it to `pass`. The Architect should revisit this again before v1 ships.
 >
 > **v1 scope (2026-12-21):** sign-in is through Tailscale. OIDC, share links and the break-glass token come after v1, so rows marked *post-v1* apply when those features are built.
 
@@ -21,6 +21,7 @@ methods: [STRIDE]
 - Architecture and data flows
 - Key request flows
 - Findings (STRIDE)
+- Checked in E01
 - Risk decisions
 - Remediation plan
 - Open questions
@@ -111,7 +112,7 @@ flowchart LR
 
 ## Findings (STRIDE)
 
-Status for every row: **unverified** (design-time). "Check" is what turns it into `pass`.
+Status: E01's rows are [checked](#checked-in-e01); every other row is **unverified** (design-time). "Check" is what turns a row into `pass`.
 
 ### Spoofing
 
@@ -140,7 +141,7 @@ Status for every row: **unverified** (design-time). "Check" is what turns it int
 | # | Threat | Planned control | Invariant | Check |
 |---|---|---|---|---|
 | R1 | A user denies deleting or overwriting files | Audit entry for every mutation, auth event and share creation, with `sub`, IP and request ID | INV-13 | Route audit test asserts each mutating route logs |
-| R2 | Audit log tampering by the app user | Append-only open; every entry also on stdout (Docker log, outside the app user's reach); off-box copy through appdata backups, optional remote syslog ([audit rotation ADR](decision-record-audit-rotation/decision-record-audit-rotation.md)) | INV-13 | Story 6 audit tests + story 7 install notes |
+| R2 | Audit log tampering by the app user | Append-only open; every entry also on stdout (Docker log, outside the app user's reach); off-box copy through appdata backups, optional remote syslog ([audit rotation ADR](decision-record-audit-rotation/decision-record-audit-rotation.md)) | INV-13 | Story 1.12 audit tests + story 1.7 install notes |
 
 ### Information disclosure
 
@@ -160,7 +161,7 @@ Status for every row: **unverified** (design-time). "Check" is what turns it int
 | D1 | Disk exhaustion via uploads | Per-request and per-root size limits; optional free-space floor | INV-12 | Limit tests |
 | D2 | Slowloris / connection exhaustion | Server timeouts (read-header, read, write, idle); `MaxHeaderBytes` | — | Config test |
 | D3 | *Post-v1.* Zip-download bombs (huge folders) | Streaming with an entry/byte cap; cancel on client disconnect | — | Test |
-| D4 | Login flood | Rate limit `/login` and the callback per IP | INV-11 | Test |
+| D4 | *Post-v1:* v1 has no login endpoint (author, 2026-12-22). Login flood | Rate limit `/login` and the callback per IP | INV-11 | Test |
 | D5 | A crafted or huge media file exhausts CPU or memory during thumbnailing, repackaging or conversion | Limits on dimensions, memory, run time and concurrent jobs; cancel on client disconnect | — | Limit tests with malicious samples |
 
 ### Elevation of privilege
@@ -173,6 +174,30 @@ Status for every row: **unverified** (design-time). "Check" is what turns it int
 | E4 | *Post-v1.* Share link widened to write or other paths | Links are read-only and bound to one path, which the HMAC covers | INV-16 | Unit tests |
 | E5 | A malicious media file exploits ffmpeg | ffmpeg runs only as WebAssembly inside Shelf, with no filesystem or network access and only the current file's bytes; fresh instance per job | INV-02 | Sandbox test: the module cannot open files or sockets; malicious sample corpus |
 
+## Checked in E01
+
+The rows that E01 owns, as of 2026-12-29. Test names are Go tests; scripts are in `deploy/ci/`.
+
+| Row | What runs on every build | Limits |
+|---|---|---|
+| S1 | `TestUntrustedPeer`, `TestNotOnTailscaledForwardAddress`, `TestFilter`; forged logins against the real image (`check-image.sh`) | The files listener does not filter identity headers yet (needed before E02) |
+| S4 | `TestFixation` | — |
+| S5 | `TestParseRefuses`; no stand-in in the release or image (`check-release-exclusion.sh`) | — |
+| S7 | `TestRefusedIdentities` | — |
+| T1 | `TestValidPath`, `TestBadPaths`, `TestLookAlikePaths`; `FuzzList` for 30 seconds | — |
+| T2 | `TestLinks`, `TestLinkRace`, `TestRace`, `TestSearchLinks`, `TestSearchRace` | — |
+| T3 | `TestChangeNeedsSessionToken`, `TestOriginCheckUsesAppPort`, `TestCSRFToken` | Middleware only: no change route exists yet. A request without a session signs in before it is refused (to fix before E04's first change route) |
+| T5 | Dependency pins, vendored-file checksums, `depguard`, `govulncheck`. A daily scan of the image's programs, which is not a gate | Reproducible builds, signatures and an SBOM come with E05 |
+| R2 | `TestAppendOnlyFlags`, `TestTwoEqualCopies` | The off-box copy is the operator's (`docs/install.md`) |
+| I1 | `TestFolderAccess`, `TestHiddenFolderLooksMissing`, `TestGrants`, `TestPrivateMounts`, `TestNested` | Some mounts cannot be recognised (`docs/install.md`) |
+| I3 | `TestMarkupIsEscaped`, `TestSearchQueryIsText`, `TestHeadersOnEveryResponse`, `TestBadPages` | — |
+| I4 | `TestLogsHoldNoSecrets`, `TestNoSecretsAfterSignIn`, `TestProblemsNeverQuoteTheFile` | — |
+| I5 | `TestHomeListsPermittedFolders`, `TestHiddenFolderLooksMissing` | — |
+| D2 | `TestServerLimits`, `TestSlowHeaders`, `TestLargeHeaders`, `TestListLimit`, `TestSearchLimit` | No cap on sessions per account, or on searches at once (needed before a wider release) |
+| E1 | `depguard` and `forbidigo`, each proved by a fixture | — |
+| E2 | `check-landlock.sh`; the user, capability and config-owner checks in `check-image.sh` | Unraid 7 has no Landlock, so there `os.Root` is the only boundary |
+| E3 | `TestGrants`, `TestRefusedIdentities` | — |
+
 ## Risk decisions
 
 | Risk | Decision | Revisit |
@@ -181,21 +206,22 @@ Status for every row: **unverified** (design-time). "Check" is what turns it int
 | Bind mounts or other mount points inside a root are followed. | Accept; document. Landlock rules still bound access. | Before v1 release |
 | In v1, anyone using an unlocked device signed in to a listed Tailscale account has that account's access. | Accept for v1; document device locking and Tailscale key expiry. | Before v1 release |
 | *Post-v1.* A compromised IdP (A5) can sign in as anyone in an allowed group. | Accept (inherent to delegated authentication); recommend keeping the IdP private and updated, plus an optional `sub` allowlist per rule. | Architecture phase |
-| Landlock unavailable (kernel < 5.13, not enabled, or non-Linux). A check on 2026-12-20 found it unavailable inside a container on the target Unraid server (kernel 6.12.54). | Run in best-effort mode with a loud startup warning; `os.Root` is still the main control. On Unraid, mount only the folders Shelf serves. | Architecture phase |
+| Landlock unavailable (kernel < 5.13, not enabled, or non-Linux). A check on 2026-12-20 found it unavailable inside a container on the target Unraid server (kernel 6.12.54). | Run in best-effort mode with a loud startup warning; `os.Root` is still the main control. On Unraid, mount only the folders Shelf serves. Decided in the [Landlock ADR](decision-record-landlock/decision-record-landlock.md): Shelf refuses to start if Landlock is present but does not hold. | Before v1 release |
 
 ## Remediation plan
 
 Every row above becomes acceptance criteria on the stories that implement it. Owners are assigned at sprint planning.
 
-| Area | Epic |
+Epic numbers are the [PRD's](prd-shelf-v1/prd-shelf-v1.md#epic-map).
+
+| Epic | Rows |
 |---|---|
-| T1, T2, I5, E1, E2 | E1 Foundation & confinement |
-| S1, S4, S5, S7, T3, D4, E3 | E2 Auth |
-| I1, I2, I3, D5, E5 | E3 Browse & view |
-| T4, D1, R1 | E4 Upload & mutate |
-| R2 | E5 Audit |
-| T5 | E6 Release |
-| S2, S3, S6, I6, E4, D3 (zip download) | Post-v1 |
+| E01 Sign in and browse | S1, S4, S5, S7, T1, T2, T3 (middleware), T5 (pins), R2, I1, I3, I4, I5, D2, E1, E2, E3 |
+| E02 View media | I2, I3, D5 (thumbnails) |
+| E03 MKV and HEIC | E5, D5 |
+| E04 Manage files | T3 (its routes), T4, D1, R1 |
+| E05 Replace filebrowser | T5 (reproducible builds, signatures, SBOM) |
+| Post-v1 | S2, S3, S6, I6, E4, D3 (zip download), D4 |
 
 ## Open questions
 
@@ -203,7 +229,7 @@ Every row above becomes acceptance criteria on the stories that implement it. Ow
 - **Decided (2026-12-22):** the content origin is a second port on the same Tailscale device ([AD-2](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files)). Cookies ignore ports and the two ports are same-site, so `SameSite` does not separate them: the content port ignores cookies and identity headers, and the INV-07 `Origin` check compares scheme, host and port.
 - **Decided (2026-12-22):** viewing links are HMAC-signed, scoped to one file and its derived outputs, read-only, and valid only while the session that made them is active ([viewing links ADR](decision-record-viewing-links/decision-record-viewing-links.md)). INV-03 now covers the files port.
 - **Decided (2026-12-22):** groups are defined in Shelf's config and every rule names a group, even a group of one, so INV-03 holds as written ([AD-3](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-3--groups-are-defined-in-shelfs-config)).
-- Session store: in-memory (logout on restart) or a small file-backed store? (Architect.)
+- **Decided (2026-12-22):** sessions live in memory in v1, and a restart ends them ([AD-5](arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-5--sessions-live-in-memory-in-v1)).
 - **Answered (2026-12-05), post-v1:** Pocket ID supports RP-initiated logout and, since v2.17.0, back-channel logout.
-- Minimum supported kernel or distro for Landlock enforcement? The first target, Unraid 7, doesn't provide it in containers. (Architect.)
+- **Decided (2026-12-23):** Landlock is best-effort in v1, so there is no minimum kernel ([Landlock ADR](decision-record-landlock/decision-record-landlock.md)). Unraid 7 does not provide it.
 - **Decided (2026-12-21):** downloads are audited in v1. The log therefore also records the author's own activity.

@@ -35,7 +35,7 @@ One image runs the official `tailscaled` and Shelf under a small init, and the a
 - **E01-REQ-35 — Serve persists:** WHEN the container restarts, the Serve mapping shall still hold, from Tailscale state under `/config`.
 - **E01-REQ-36 — No side door:** IF another container on the server's Docker networks connects to Shelf's listener ports, THEN the connection shall fail (S1).
 - **E01-REQ-36 — Trusted proxy:** The shipped sample config shall list only the local Serve proxy address in `trusted_proxies`.
-- **E01-REQ-37 — Image size:** The built image shall be 60 MB or smaller.
+- **E01-REQ-37 — Image size:** The built image shall be 150 MB or smaller, unpacked. (Amended by the author, 2026-12-25: the first limit, 60 MB, did not count Tailscale.)
 - **E01-REQ-38 — Idle memory:** WHILE no request is in flight, the Shelf process shall use 100 MB of memory or less.
 - **E01-REQ-39 — Unraid template:** The Unraid template shall mount `/config` read-write and one `/data/{folder}` per named folder.
 - **E01-REQ-39 — No host networking:** The Unraid template shall use a bridge network, never host networking (S1).
@@ -83,7 +83,7 @@ One image runs the official `tailscaled` and Shelf under a small init, and the a
 | E01-REQ-35 | Container restart | Both ports still served | Author, on the Unraid server |
 | E01-REQ-36 (S1) | `curl` with a forged identity header from another container on the same Docker network | Connection refused | Author runs the command on the Unraid server; same test in compose CI on the production image, no stand-in |
 | E01-REQ-14 on Unraid | A second, unlisted Tailscale account | Refused | Author, on the Unraid server |
-| E01-REQ-37 | `docker image inspect` | Size ≤ 60 MB | CI check |
+| E01-REQ-37 | `docker image inspect` | Size ≤ 150 MB unpacked | CI check |
 | E01-REQ-38 | Idle for 5 minutes after startup | RSS ≤ 100 MB | `docker stats` on Unraid |
 | E01-REQ-39 | Template with one view-only folder | That mount is `ro` | Inspect the template and `docker inspect` |
 | E01-REQ-39 (E2) | `docker inspect` of the running container | Bridge network; `CapDrop` ALL; `no-new-privileges` | Author, on the Unraid server |
@@ -127,5 +127,5 @@ Verify: on the author's Unraid server, the author's listed account sees its fold
   - E01-REQ-39: `bridge`, all capabilities dropped, `no-new-privileges`, and the one view-only folder mounted read-only. Pass.
   - E01-REQ-55: `shelf.toml` is `0 0 644` and Shelf's user cannot write it; `state` and `tailscale` are `99 100 700`. Pass.
   - E01-REQ-41 (OKR-2): the install was not timed. The author recalls that adding the container from the template was "pretty quick" and that it started fast.
-- Not run on the server: ending `tailscaled` or Shelf by hand to see the container stop (E01-REQ-34); CI does this on the production image (`deploy/ci/check-image.sh`). After a restart, port 443 answered; port 8443 was not opened again.
+- Not run on the server: ending `tailscaled` or Shelf by hand to see the container stop (E01-REQ-34); CI does this on the production image (`deploy/ci/check-image.sh`). After a restart, port 443 answered, and the author reported in the build session that `:8443` gave the expected 404. (Corrected 2026-12-29: this line said that 8443 was not opened again.)
 - Deferred: 2026-12-28 — whether Unraid's own per-container Tailscale can serve both ports (E01-REQ-57). The two open questions above still wait for it. Epic 2 does not depend on it.

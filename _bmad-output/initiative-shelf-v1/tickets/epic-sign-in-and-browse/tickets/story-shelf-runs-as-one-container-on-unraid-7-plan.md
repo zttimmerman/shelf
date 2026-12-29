@@ -117,6 +117,8 @@ context:
 
 ## Plan Change Log
 
+- 2026-12-29, recorded late: pull request 20 (merged 2026-12-26) publishes the image to `ghcr.io`, because the author wanted Unraid to pull it. This replaces "No registry push" under Boundaries and "Installing before E05" in the Design Notes.
+
 ## Review Triage Log
 
 | # | Finding | Verdict | Route | Evidence |

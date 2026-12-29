@@ -149,7 +149,7 @@ When the scan fails on `main`, a second job, the only one that may write issues,
 
 ## Changing the gates
 
-`.github/workflows/`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `deploy/Dockerfile` (its digests and checksums are pins), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a change to them needs the author's review, not just a green run. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal. In the same way, an edit to `internal/fsroot/landlock_syscall.go` must update `raw_syscall_sha256`.
+`.github/workflows/`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `deploy/Dockerfile` (its digests and checksums are pins), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a green run does not prove that a gate change is safe. The author has decided that Shelf's pull requests merge when every check passes, gate changes included. The pull request and the merge report must therefore name every gate that a change removes or loosens. A change to an invariant still needs an ADR that the author reviews. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal. In the same way, an edit to `internal/fsroot/landlock_syscall.go` must update `raw_syscall_sha256`.
 
 ### Bumping a dependency
 

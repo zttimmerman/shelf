@@ -1,6 +1,6 @@
 # Config file
 
-Shelf reads one TOML file, `/config/shelf.toml` (`-config` names another). It refuses to start on anything it does not understand or that is unsafe, before it opens a port. It then logs one `ERROR` line per problem, with the key, and with the line and column for an unknown key, a wrong type or a syntax error. Log lines never quote the file's values.
+Shelf reads one TOML file, `/config/shelf.toml` (`-config` names another). It refuses to start on anything it does not understand or that is unsafe, before it opens a port. It then logs one `ERROR` line per problem, with the key, and with the line and column for an unknown key, a wrong type or a syntax error. A key in the wrong case gets the key only. Log lines never quote the file's values.
 
 This page is the contract for the keys. `internal/config` implements it.
 
@@ -65,8 +65,8 @@ Keys are lower case, exactly as written here. Any other key, or the same key in 
 | `host` | yes | The name browsers use, such as the Tailscale name. A lower-case DNS name: no scheme, port, path or IP address |
 | `auth_mode` | yes | `"tailscale"`, the only mode in v1 |
 | `trusted_proxies` | yes | The addresses Shelf accepts a login from. Must include `127.0.0.1`, the only one Tailscale Serve connects from. Other loopback IP addresses are accepted beside it, but no names or ranges. List only `127.0.0.1`: another address gains nothing, and widens who can name a login |
-| `files_port` | yes | The public port of the files origin. There is no default; use 8443 unless it is taken |
-| `app_port` | no, 443 | The public port of the app origin. Must differ from `files_port` |
+| `files_port` | yes | The public port of the files origin. There is no default. In the container it must be 8443, where the init points Serve |
+| `app_port` | no, 443 | The public port of the app origin. Must differ from `files_port`. In the container leave it at 443, where the init points Serve |
 | `app_listen_port` | no, 8080 | The port Shelf's app listener opens on `127.0.0.2`. In the container leave it at 8080, where the init points Serve |
 | `files_listen_port` | no, 8443 | The port Shelf's files listener opens on `127.0.0.2`. Must differ from `app_listen_port`. In the container leave it at 8443 |
 | `read_only` | no, `false` | `true` removes every route that changes files, whatever the rules allow |
