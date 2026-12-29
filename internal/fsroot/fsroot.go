@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -46,27 +47,39 @@ type Roots struct {
 type folder struct {
 	Folder
 	root *os.Root
+	at   place
 }
+
+// mountTable lists the mounts that this process sees.
+const mountTable = "/proc/self/mountinfo"
 
 // Open opens every folder and holds it. It refuses one that is, holds or sits
 // inside a private directory: the one configFile is in, the one its target is
-// in if it is a link, or stateDir if there is one. On any problem nothing stays
-// open.
+// in if it is a link, or stateDir if there is one. It also refuses one that
+// holds configFile's source, if that file is a mount of its own. On any problem
+// nothing stays open. It needs /proc, and refuses every folder without it.
 //
-// It compares the opened directories by device and inode, so it sees through
-// links, and through a second mount of a private directory itself from the same
-// filesystem. It cannot see a mount from another view of the disk (on Unraid,
-// /mnt/cache or /mnt/diskN against /mnt/user), of a directory above a private
-// one, or of one below it, such as /config/tailscale (docs/install.md).
+// It compares where the opened directories are in the directory tree, so it
+// sees through links, and where they are on their filesystems, so it sees
+// through mounts (place). It cannot see two views of one disk (on Unraid,
+// /mnt/cache or /mnt/diskN against /mnt/user), a mount deeper inside a folder
+// that shows something private, or that a directory below a private one, other
+// than stateDir, is a mount from elsewhere (docs/install.md).
 func Open(configFile, stateDir string, folders []Folder) (*Roots, []Problem) {
-	private, err := openPrivate(configFile, stateDir)
-	defer closeAll(private)
+	return openWith(mountTable, configFile, stateDir, folders)
+}
+
+// openWith is Open with the name of the mount table, for tests.
+func openWith(mountTable, configFile, stateDir string, folders []Folder) (*Roots, []Problem) {
+	kept, err := openPrivate(configFile, stateDir)
+	defer kept.close()
 	if err != nil {
 		return nil, []Problem{{-1, err.Error()}}
 	}
 
 	r := &Roots{}
 	var problems []Problem
+	var opened []int // the index of each of r.folders in folders
 	for i, f := range folders {
 		// The slash makes the kernel refuse anything but a directory. Without
 		// it, opening a FIFO would wait for a writer.
@@ -75,20 +88,44 @@ func Open(configFile, stateDir string, folders []Folder) (*Roots, []Problem) {
 			problems = append(problems, Problem{i, "cannot open the directory: " + cause(err).Error()})
 			continue
 		}
-		r.folders = append(r.folders, folder{f, root})
-		overlap, err := overlaps(root, private)
-		switch {
-		case err != nil:
-			problems = append(problems, Problem{i, "cannot compare the directory with the config file's: " + err.Error()})
-		case overlap:
-			problems = append(problems, Problem{i, "the directory, once links and mounts are followed, must not contain, be or sit inside the config file's directory"})
-		}
+		r.folders = append(r.folders, folder{Folder: f, root: root})
+		opened = append(opened, i)
 	}
+	// Only now, because opening a directory can mount it. Everything stays open
+	// while it is compared, so no inode number can be used again.
+	problems = append(problems, r.locate(mountTable, kept, opened)...)
 	if len(problems) > 0 {
 		_ = r.Close() // nothing was served
+		slices.SortFunc(problems, func(a, b Problem) int { return a.Folder - b.Folder })
 		return nil, problems
 	}
 	return r, nil
+}
+
+// locate works out where each open folder is, and returns a problem for each
+// one that exposes something private or that it cannot check. opened has the
+// folders' indexes for the problems.
+func (r *Roots) locate(mountTable string, kept private, opened []int) []Problem {
+	mounts, err := readProc(mountTable)
+	if err != nil {
+		return []Problem{{-1, "cannot check where the config file or the state directory is mounted from: " + cause(err).Error()}}
+	}
+	secret, err := kept.places(mounts)
+	if err != nil {
+		return []Problem{{-1, "cannot check where the config file or the state directory is mounted from: " + err.Error()}}
+	}
+	var problems []Problem
+	for n := range r.folders {
+		f := &r.folders[n]
+		f.at, err = placeOfRoot(f.root, mounts)
+		switch {
+		case err != nil:
+			problems = append(problems, Problem{opened[n], "cannot compare the directory with the config file's: " + err.Error()})
+		case secret.exposedBy(f.at):
+			problems = append(problems, Problem{opened[n], "the directory, once links and mounts are followed, must not contain, be or sit inside the config file's directory"})
+		}
+	}
+	return problems
 }
 
 // Close closes every folder.

@@ -35,11 +35,27 @@ func TestNested(t *testing.T) {
 		if len(problems) > 0 {
 			t.Fatal(name, problems)
 		}
-		got, err := r.Nested()
-		if err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("%s: %v, %v, want %v", name, got, err, c.want)
+		if got := r.Nested(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 		must(t, r.Close())
+	}
+}
+
+// mounted returns a function that gives the place of the path p on the mount
+// with the given ID in the table mounts. No two places share a parent, so only
+// their sources can show that one is inside the other.
+func mounted(t *testing.T, mounts string) func(id, p string) place {
+	t.Helper()
+	var ino uint64
+	return func(id, p string) place {
+		t.Helper()
+		s, ok := findSource(mounts, id, p)
+		if !ok {
+			t.Fatalf("%s is not on mount %s", p, id)
+		}
+		ino++
+		return place{[]dirID{{ino: ino}}, s}
 	}
 }
 
@@ -53,16 +69,8 @@ func TestNestedMounts(t *testing.T) {
 13 10 0:45 /media-not /data/media-not ro,relatime - fuse.shfs shfs rw
 14 10 0:46 /media/other /data/other ro,relatime - fuse.shfs shfs rw
 15 10 0:45 / /data/all ro,relatime - fuse.shfs shfs rw
-`
-	var ino uint64
-	at := func(id, p string) place {
-		s, ok := findSource(mounts, id, p)
-		if !ok {
-			t.Fatalf("%s is not on mount %s", p, id)
-		}
-		ino++
-		return place{[]dirID{{ino: ino}}, s} // no shared parents
-	}
+` + "16 10 0:45 /media/a\u00a0b\u3000c /data/d\u00a0e\u3000f ro,relatime - fuse.shfs shfs rw\n" // the kernel does not escape these spaces
+	at := mounted(t, mounts)
 	media := at("11", "/data/media")
 	for _, c := range []struct {
 		name         string
@@ -71,6 +79,7 @@ func TestNestedMounts(t *testing.T) {
 	}{
 		{"own mount", at("12", "/data/private"), media, true},
 		{"below its own mount", at("12", "/data/private/x"), media, true},
+		{"other Unicode spaces", at("16", "/data/d\u00a0e\u3000f"), media, true},
 		{"the other way", media, at("12", "/data/private"), false},
 		{"name alike", at("13", "/data/media-not"), media, false},
 		{"other filesystem", at("14", "/data/other"), media, false},

@@ -16,6 +16,8 @@
 #   - Shelf's memory (E01-REQ-38);
 #   - the container ends when either process does, on a refused config, and
 #     cleanly on `docker stop` (E01-REQ-34, INV-11);
+#   - Shelf refuses a folder mounted from the directory above /config's source,
+#     or from tailscale/ in it (I1). Only this script has real mounts;
 #   - deploy/init.sh under the image's own shell (check-init.sh).
 # What happens after the sign-in needs a tailnet: check-init.sh covers it with
 # stubs, and docs/install.md lists what the author checks on the server.
@@ -143,21 +145,23 @@ within() {
 	done
 }
 
-# prepare VOLUME [MODE]: /config as the install notes make it, with the sample
-# config at MODE, or without one.
+# prepare VOLUME [MODE [DIR]]: /config as the install notes make it, with the
+# sample config at MODE, or without one. It is the volume, or DIR in it, such as
+# /shelf.
 prepare() {
 	docker volume rm --force "$1" >/dev/null 2>&1
 	docker run --rm --interactive --user 0:0 --volume "$1:/config" --entrypoint sh "$image" -c '
 		set -e
-		mkdir -p /config/state /config/tailscale
-		chown root:root /config && chmod 0755 /config
-		chown 99:100 /config/state /config/tailscale && chmod 0700 /config/state /config/tailscale
-		[ -z "$1" ] || { cat >/config/shelf.toml; chown root:root /config/shelf.toml; chmod "$1" /config/shelf.toml; }
-	' sh "${2-}" <"$repo/deploy/unraid/shelf.toml"
+		dir=/config$2
+		mkdir -p "$dir/state" "$dir/tailscale"
+		chown root:root "$dir" && chmod 0755 "$dir"
+		chown 99:100 "$dir/state" "$dir/tailscale" && chmod 0700 "$dir/state" "$dir/tailscale"
+		[ -z "$1" ] || { cat >"$dir/shelf.toml"; chown root:root "$dir/shelf.toml"; chmod "$1" "$dir/shelf.toml"; }
+	' sh "${2-}" "${3-}" <"$repo/deploy/unraid/shelf.toml"
 }
 
-run_args() { # VOLUME
-	printf '%s\n' --network "$name" "${extra[@]}" --volume "$1:/config" --volume "$name-media:/data/media:ro"
+run_args() { # CONFIG [MEDIA]: volumes, or directories on Docker's host
+	printf '%s\n' --network "$name" "${extra[@]}" --volume "$1:/config" --volume "${2:-$name-media}:/data/media:ro"
 }
 
 start() {
@@ -293,9 +297,24 @@ want_exit() {
 	if logged "$2"; then ok "$1: the log says so"; else fail "$1: no '$2' in the log: $(logs | tail -n 25)"; fi
 }
 
-check_ends() {
-	local victim began code out mode volume want_log
+# want_config_refused WHAT WANT_LOG CONFIG [MEDIA]: Shelf refuses the config, so
+# the container ends. CONFIG and MEDIA are as for run_args.
+want_config_refused() {
+	local what=$1 want_log=$2 out code
 	local -a args
+	shift 2
+	mapfile -t args < <(run_args "$@")
+	out=$(timeout 60 docker run --rm "${args[@]}" "$image" 2>&1)
+	code=$?
+	if [[ $code -eq 1 ]] && grep -F '"msg":"config refused"' <<<"$out" | grep -qF "$want_log"; then
+		ok "$what: the container ends, and the log names the problem"
+	else
+		fail "$what: exit code $code, want 1 and '$want_log': $out"
+	fi
+}
+
+check_ends() {
+	local victim began mode want_log
 	for victim in tailscaled shelf; do
 		start || continue
 		# shellcheck disable=SC2016 # the container's shell expands it
@@ -316,21 +335,26 @@ check_ends() {
 	fi
 
 	for mode in '' 0666; do
-		volume=$name-empty want_log='cannot open the config file'
+		want_log='cannot open the config file'
 		[[ -z $mode ]] || want_log='writable by its group or by everyone'
-		if ! prepare "$volume" "$mode"; then
+		if ! prepare "$name-empty" "$mode"; then
 			fail "cannot prepare /config"
 			continue
 		fi
-		mapfile -t args < <(run_args "$volume")
-		out=$(timeout 60 docker run --rm "${args[@]}" "$image" 2>&1)
-		code=$?
-		if [[ $code -eq 1 ]] && grep -F '"msg":"config refused"' <<<"$out" | grep -qF "$want_log"; then
-			ok "shelf.toml ${mode:-missing}: the container ends, and the log names the problem"
-		else
-			fail "shelf.toml ${mode:-missing}: exit code $code, want 1 and '$want_log': $out"
-		fi
+		want_config_refused "shelf.toml ${mode:-missing}" "$want_log" "$name-empty"
 	done
+}
+
+# The volume plays the part of appdata: /config is shelf/ in it.
+check_exposing_mounts() {
+	local appdata want_log="must not contain, be or sit inside the config file's directory"
+	if ! prepare "$name-empty" 0644 /shelf ||
+		! appdata=$(docker volume inspect --format '{{.Mountpoint}}' "$name-empty") || [[ -z $appdata ]]; then
+		fail "cannot prepare /config in a directory of its own"
+		return
+	fi
+	want_config_refused "a folder mounted from above /config" "$want_log" "$appdata/shelf" "$appdata"
+	want_config_refused "a folder mounted from /config's tailscale/" "$want_log" "$appdata/shelf" "$appdata/shelf/tailscale"
 }
 
 extra=()
@@ -373,6 +397,7 @@ for mode in --image --image-self-test; do
 		fail "check-release-exclusion.sh $mode fails:"$'\n'"$(grep '^FAIL' "$work/out")"
 done
 check_ends
+check_exposing_mounts
 # --init, because the script's own shell is not made to be PID 1.
 docker run --rm --init --volume "$repo/deploy:/src/deploy:ro" --entrypoint sh "$image" /src/deploy/ci/check-init.sh 2>&1 | tee "$work/out" ||
 	fail "check-init.sh fails under the image's shell:"$'\n'"$(grep '^FAIL' "$work/out")"

@@ -69,9 +69,10 @@ In Unraid, open **Docker**, click **Add Container** and choose **shelf** under *
 - leave the network on **Bridge**. Never use **Host**, and add no port;
 - leave Unraid's own **Use Tailscale** off. It sets up only one Serve port, resets Serve at each start and needs root;
 - never mount any part of Shelf's appdata as a folder, nor a folder that holds it, such as all of `appdata` or `/mnt/user`. Shelf could then serve its own access rules, its audit log or Tailscale's key, and it cannot catch every such mount:
-  - it refuses to start if a folder is a second mount of exactly `/config` or `/config/state`, from the same path on the server;
+  - it refuses to start if a folder is mounted from the same path on the server as `/config` or `/config/state`, from a folder above it on the same filesystem, or from one below it, such as `tailscale/`;
   - it does **not** notice one that comes by another path to the same disk, such as `/mnt/cache/appdata/shelf` or `/mnt/disk1/appdata/shelf` when `/config` is `/mnt/user/appdata/shelf`;
-  - it does **not** notice a mount of a folder above them, or of one below them, such as `/config/tailscale` or `/config/state/audit`;
+  - it does **not** notice a mount deeper inside a folder that shows them, such as one at `/data/media/x`. This includes a folder above appdata if appdata is a filesystem of its own inside it, such as a ZFS dataset: Docker shows that as a mount deeper inside;
+  - it does **not** notice a folder that shares its source with a separate mount below `/config`, other than `/config/state`. So do not mount `/config/tailscale` from elsewhere;
 - keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges.
 
 Click **Apply**, and turn on **Autostart**.

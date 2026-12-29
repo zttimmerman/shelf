@@ -20,29 +20,17 @@ type Nesting struct{ Outer, Inner int }
 //
 // It looks at where each folder is in the directory tree, and at where its
 // mount is on the filesystem, because a container usually gets each folder as a
-// mount of its own. It cannot see two views of one disk (on Unraid, /mnt/cache
-// or /mnt/diskN against /mnt/user), nor a mount elsewhere inside a folder that
-// shows another one.
-func (r *Roots) Nested() ([]Nesting, error) {
-	mounts, err := readProc("/proc/self/mountinfo")
-	if err != nil {
-		return nil, cause(err)
-	}
-	places := make([]place, len(r.folders))
-	for i, f := range r.folders {
-		if places[i], err = placeOf(f.root, mounts); err != nil {
-			return nil, err
-		}
-	}
+// mount of its own. It cannot see what Open cannot.
+func (r *Roots) Nested() []Nesting {
 	var out []Nesting
-	for o, outer := range places {
-		for i, inner := range places {
-			if o != i && inner.inside(outer) {
+	for o, outer := range r.folders {
+		for i, inner := range r.folders {
+			if o != i && inner.at.inside(outer.at) {
 				out = append(out, Nesting{o, i})
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // place is where a directory is.
@@ -51,7 +39,7 @@ type place struct {
 	source
 }
 
-// source is where a directory is on its filesystem, whatever it is mounted as.
+// source is where a directory or file is on its filesystem, whatever it is mounted as.
 type source struct{ dev, path string }
 
 func (p place) inside(outer place) bool {
@@ -73,30 +61,43 @@ func below(p, dir string) (string, bool) {
 	return rest, ok
 }
 
-func placeOf(root *os.Root, mounts string) (place, error) {
+// placeOfRoot is placeOf for an open root.
+func placeOfRoot(root *os.Root, mounts string) (place, error) {
 	d, err := root.OpenFile(".", os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return place{}, cause(err)
 	}
 	defer func() { _ = d.Close() }() // it was only read
-	fd := strconv.Itoa(int(d.Fd()))
-	up, err := lineage(int(d.Fd()))
+	return placeOf(int(d.Fd()), mounts)
+}
+
+// placeOf works out where an open directory is. mounts is the mount table, read
+// after the directory was opened.
+func placeOf(fd int, mounts string) (place, error) {
+	up, err := lineage(fd)
 	if err != nil {
 		return place{}, err
 	}
-	at, err := os.Readlink("/proc/self/fd/" + fd)
+	src, err := sourceOf(fd, mounts)
+	return place{up, src}, err
+}
+
+// sourceOf works out the source of an open directory or file.
+func sourceOf(fd int, mounts string) (source, error) {
+	n := strconv.Itoa(fd)
+	at, err := os.Readlink("/proc/self/fd/" + n)
 	if err != nil {
-		return place{}, cause(err)
+		return source{}, cause(err)
 	}
-	info, err := readProc("/proc/self/fdinfo/" + fd)
+	info, err := readProc("/proc/self/fdinfo/" + n)
 	if err != nil {
-		return place{}, cause(err)
+		return source{}, cause(err)
 	}
 	src, ok := findSource(mounts, mountID(info), at)
 	if !ok {
-		return place{}, errors.New("a folder's mount is not in the mount table")
+		return source{}, errors.New("its mount is not in the mount table")
 	}
-	return place{up, src}, nil
+	return src, nil
 }
 
 // mountID is the mnt_id in a /proc/self/fdinfo file, or "".
@@ -109,13 +110,13 @@ func mountID(info string) string {
 	return ""
 }
 
-// findSource works out the source of the directory at the path at, on the
+// findSource works out the source of the directory or file at the path at, on the
 // mount with the given ID. mounts is /proc/self/mountinfo (proc(5)): each line
 // has the mount's ID, its parent's, the device, the mount's root on the
 // filesystem and the mount point.
 func findSource(mounts, id, at string) (source, bool) {
 	for line := range strings.Lines(mounts) {
-		f := strings.Fields(line)
+		f := strings.Split(line, " ") // not Fields: names can hold other Unicode spaces
 		if len(f) < 5 || f[0] != id {
 			continue
 		}
