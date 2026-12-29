@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"syscall"
@@ -20,67 +19,90 @@ const maxDepth = 4096
 // dirID tells one directory from another, whatever path it was reached by.
 type dirID struct{ dev, ino uint64 }
 
-// openPrivate opens the directories that no folder may overlap. The state
-// directory is left out if there is none, and so is the link target's if there
-// is no config file. The caller closes what is returned, also after an error.
-func openPrivate(configFile, stateDir string) ([]int, error) {
-	var out []int
+// private holds descriptors of what no folder may expose. The caller closes it.
+type private struct {
+	dirs []int // the directories that no folder may overlap
+	file []int // the config file, if there is one
+}
+
+// openPrivate opens the config file's directory, its link target's, the state
+// directory and the config file. The state directory is left out if there is
+// none, and so are the target's and the file if there is no config file. What
+// it returns must be closed also after an error.
+func openPrivate(configFile, stateDir string) (private, error) {
+	var p private
 	open := func(dir string) error {
 		fd, err := syscall.Open(dir, oPath|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
 		if err == nil {
-			out = append(out, fd)
+			p.dirs = append(p.dirs, fd)
 		}
 		return err
 	}
 
 	if err := open(filepath.Dir(configFile)); err != nil {
-		return out, fmt.Errorf("cannot open the config file's directory: %w", err)
+		return p, fmt.Errorf("cannot open the config file's directory: %w", err)
 	}
 	target, err := filepath.EvalSymlinks(configFile)
-	if err == nil {
-		err = open(filepath.Dir(target))
-	} else if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	} else {
-		err = cause(err)
-	}
-	if err != nil {
-		return out, fmt.Errorf("cannot open the directory of the config file's target: %w", err)
+	switch {
+	case err == nil:
+		if err := open(filepath.Dir(target)); err != nil {
+			return p, fmt.Errorf("cannot open the directory of the config file's target: %w", err)
+		}
+		fd, err := syscall.Open(target, oPath|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			return p, fmt.Errorf("cannot open the config file: %w", err)
+		}
+		p.file = append(p.file, fd)
+	case !errors.Is(err, fs.ErrNotExist):
+		return p, fmt.Errorf("cannot open the directory of the config file's target: %w", cause(err))
 	}
 	if err := open(stateDir); err != nil && !errors.Is(listError(err), ErrNotFound) {
-		return out, fmt.Errorf("cannot open the state directory: %w", err)
+		return p, fmt.Errorf("cannot open the state directory: %w", err)
 	}
-	return out, nil
+	return p, nil
 }
 
-func closeAll(fds []int) {
-	for _, fd := range fds {
+func (p private) close() {
+	for _, fd := range slices.Concat(p.dirs, p.file) {
 		_ = syscall.Close(fd) // nothing was written
 	}
 }
 
-// overlaps reports whether root is, holds or sits inside one of the private
-// directories. Both sides stay open meanwhile, so an ID cannot be reused.
-func overlaps(root *os.Root, private []int) (bool, error) {
-	d, err := root.OpenFile(".", os.O_RDONLY|syscall.O_DIRECTORY, 0)
-	if err != nil {
-		return false, cause(err)
-	}
-	defer func() { _ = d.Close() }() // it was only read
-	served, err := lineage(int(d.Fd()))
-	if err != nil {
-		return false, err
-	}
-	for _, fd := range private {
-		kept, err := lineage(fd)
+// places works out where everything in p is.
+func (p private) places(mounts string) (privatePlaces, error) {
+	var out privatePlaces
+	for _, fd := range p.dirs {
+		at, err := placeOf(fd, mounts)
 		if err != nil {
-			return false, err
+			return privatePlaces{}, err
 		}
-		if slices.Contains(served, kept[0]) || slices.Contains(kept, served[0]) {
-			return true, nil
-		}
+		out.dirs = append(out.dirs, at)
 	}
-	return false, nil
+	for _, fd := range p.file {
+		at, err := sourceOf(fd, mounts)
+		if err != nil {
+			return privatePlaces{}, err
+		}
+		out.file = append(out.file, at)
+	}
+	return out, nil
+}
+
+// privatePlaces is where a private is.
+type privatePlaces struct {
+	dirs []place
+	file []source
+}
+
+// exposedBy reports whether folder is, holds or sits inside one of the private
+// directories, or holds the config file. The file can be a mount of its own,
+// from a directory that is not private: a folder beside it there is fine.
+func (p privatePlaces) exposedBy(folder place) bool {
+	return slices.ContainsFunc(p.dirs, func(dir place) bool {
+		return folder.inside(dir) || dir.inside(folder)
+	}) || slices.ContainsFunc(p.file, func(file source) bool {
+		return file.within(folder.source)
+	})
 }
 
 // lineage returns the ID of an open directory, then of each one above it, up

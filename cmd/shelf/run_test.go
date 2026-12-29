@@ -398,18 +398,21 @@ folder = "private"
 access = "view"
 `
 	base := t.TempDir()
-	for name, c := range map[string]struct{ toml, want string }{
-		"family may not view it":        {fmt.Sprintf(inner, base, "modify"), "view"},
-		"same access":                   {fmt.Sprintf(inner, base, "modify") + family, ""},
-		"admins may not modify it":      {fmt.Sprintf(inner, base, "view") + family, "modify"},
-		"nobody modifies in read-only":  {"read_only", ""},
-		"apart, though rules are alike": {fmt.Sprintf(inner, t.TempDir(), "modify"), ""},
+	apart := t.TempDir()
+	const readOnly = "read_only = true\n"
+	for name, c := range map[string]struct {
+		top, toml string
+		want      []string // the access each warning is about
+	}{
+		"family may not view it":        {"", fmt.Sprintf(inner, base, "modify"), []string{"view"}},
+		"same access":                   {"", fmt.Sprintf(inner, base, "modify") + family, nil},
+		"admins may not modify it":      {"", fmt.Sprintf(inner, base, "view") + family, []string{"modify"}},
+		"both":                          {"", fmt.Sprintf(inner, base, "view"), []string{"view", "modify"}},
+		"both in read-only":             {readOnly, fmt.Sprintf(inner, base, "view"), []string{"view"}},
+		"nobody modifies in read-only":  {readOnly, fmt.Sprintf(inner, base, "view") + family, nil},
+		"apart, though rules are alike": {"", fmt.Sprintf(inner, apart, "modify"), nil},
 	} {
-		toml := fmt.Sprintf(sample, base) + c.toml
-		if c.toml == "read_only" {
-			toml = "read_only = true\n" + fmt.Sprintf(sample, base) + fmt.Sprintf(inner, base, "view") + family
-		}
-		r := start(t, parsed(toml))
+		r := start(t, parsed(c.top+fmt.Sprintf(sample, base)+c.toml))
 		_ = r.stop()
 		var got []string
 		for _, l := range logLines(t, r.log.String()) {
@@ -417,14 +420,12 @@ access = "view"
 				got = append(got, fmt.Sprint(l["key"], ": ", l["problem"]))
 			}
 		}
-		if c.want == "" {
-			if len(got) > 0 {
-				t.Errorf("%s: %q, want no warning", name, got)
-			}
-			continue
+		ok := len(got) == len(c.want)
+		for i := 0; ok && i < len(got); i++ {
+			ok = strings.HasPrefix(got[i], "folder.path: folder 2 is inside folder 1") && strings.Contains(got[i], "may "+c.want[i]+" folder 1")
 		}
-		if len(got) != 1 || !strings.HasPrefix(got[0], "folder.path: folder 2 is inside folder 1") || !strings.Contains(got[0], "may "+c.want) {
-			t.Errorf("%s: %q, want one warning about %s", name, got, c.want)
+		if !ok {
+			t.Errorf("%s: %q, want a warning about each of %q", name, got, c.want)
 		}
 		if strings.Contains(r.log.String(), base) || strings.Contains(r.log.String(), "private") {
 			t.Errorf("%s: the log holds a config value: %s", name, r.log)
