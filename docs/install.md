@@ -12,7 +12,7 @@ In the [Tailscale admin console](https://login.tailscale.com/admin/dns), under *
 
 ## 2. Let the server pull the image
 
-Unraid pulls the image from GitHub's registry, `ghcr.io/zttimmerman/shelf:edge`. CI publishes it there after every merge to `main`, once every check has passed. It is a pre-release: signed images come with the first release.
+Unraid pulls the image from GitHub's registry, `ghcr.io/zttimmerman/shelf:edge`. CI publishes it there after a merge to `main`, once every check has passed on that image. It is a pre-release: signed images come with the first release.
 
 While the package is private, the server must sign in to the registry. Make a [classic token](https://github.com/settings/tokens/new?scopes=read:packages) with only the `read:packages` scope. Then, in Unraid's terminal, run this and paste the token as the password:
 

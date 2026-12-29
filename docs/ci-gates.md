@@ -2,7 +2,7 @@
 
 Every pull request runs `.github/workflows/ci.yml`. Its seven gate jobs enforce the security invariants (`docs/security-invariants.md`) that a machine can check. An eighth job, `gates`, passes only when all seven succeeded, so it is the one check to require before a merge. A skipped, cancelled or failed job fails it.
 
-After a merge to `main`, once `gates` has passed, the `publish` job builds the image from the same commit, runs X-8 and X-9 on it, and pushes it to `ghcr.io/zttimmerman/shelf` as `edge` and `sha-<commit>`. It is not a gate, and it never runs for a pull request. It is the only job that may write packages. These images are pre-releases: signatures and an SBOM come with the first release (INV-15, E05).
+After a merge to `main`, once `gates` has passed, the `publish` job builds the image from the same commit, runs `check-image.sh` on it in full, and pushes that image to `ghcr.io/zttimmerman/shelf` as `sha-<commit>`. It also pushes it as `edge`, but only if the commit is still the tip of `main`, so running an old workflow again does not move `edge` back. A run uses the scripts of its own commit, so this does not hold for runs from before 2026-12-29: do not run those again. If the newest commit fails a gate, `edge` stays where it was until a later one passes. Each commit on `main` has a run of its own, which a later merge does not cancel. `publish` is not a gate, and it never runs for a pull request. It is the only job that may write packages, and only its push step gets the token, besides `actions/checkout`, which needs it. These images are pre-releases: signatures and an SBOM come with the first release (INV-15, E05).
 
 | Job | What it runs |
 |---|---|
@@ -12,7 +12,7 @@ After a merge to `main`, once `gates` has passed, the `publish` job builds the i
 | `vuln` | `govulncheck ./...` |
 | `release` | `deploy/ci/build-release.sh`, then `deploy/ci/check-release-build.sh` on the binary and `--self-test` ([release-build.md](release-build.md)). Then `deploy/ci/check-release-exclusion.sh` on the same binary and `--self-test`, `deploy/ci/check-audit-lock.sh` and `deploy/ci/check-landlock.sh --require` on it (below) |
 | `dev-stack` | `deploy/ci/check-dev-stack.sh`: the [development stack](dev-stack.md) in Docker (below) |
-| `image` | `deploy/ci/check-init.sh`, then `deploy/ci/check-image.sh`: the production image in Docker (below) |
+| `image` | `deploy/ci/check-init.sh`, `deploy/ci/check-publish.sh`, then `deploy/ci/check-image.sh`: the production image in Docker (below) |
 
 `test`, `lint` and `vuln` also run in the development identity stand-in's own module, `deploy/dev/standin`: `go mod tidy -diff`, `go vet`, `go test` with and without `-race`, `golangci-lint` with the same `.golangci.yml`, and `govulncheck`.
 
@@ -93,6 +93,10 @@ With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that
 
 It runs `deploy/init.sh` against stub programs, with no Docker and no tailnet: signed out, then signed in; already signed in; each setup command failing once; `kill -9` and a plain exit of either program; SIGTERM; and a program that ignores SIGTERM. It is plain `sh`, so `check-image.sh` runs it again under the image's own shell, busybox `ash`. That shell's `wait -n` does not dependably return when the first child ends, so the init does not use it. The script replaces the init's settings by name, and fails if one is gone.
 
+## `deploy/ci/check-publish.sh`
+
+It runs `publish-image.sh` against stubs of `docker` and `gh`, with no Docker and no registry. `edge` must be pushed only when `main` is at the commit, and not when `main` has moved on or its tip cannot be read. `edge` must be the image that was checked. The token must never be on a command line.
+
 ## `deploy/ci/check-image.sh`
 
 It builds `deploy/Dockerfile` and runs the image as Unraid does: with the template's own Extra Parameters, the sample config, and a `/config` prepared as [install.md](install.md) says. The stand-in has no part in it. It checks:
@@ -106,7 +110,9 @@ It builds `deploy/Dockerfile` and runs the image as Unraid does: with the templa
 - that Shelf used at most 100 MB;
 - that the container ends with code 1 when either process is killed or the config is missing or unsafe, and with code 0 within 10 s of `docker stop`.
 
-It needs Docker, and a network: the sign-in link comes from Tailscale's servers, so the job fails if they are down. Nobody opens the link. What follows the sign-in is covered by `check-init.sh` and by the on-server checks in [install.md](install.md#7-check-it-on-the-server). Without Docker the script still checks the template, the sample config and the Dockerfile, then fails.
+Given an image name, it keeps the image under that name if every check passes. `publish` pushes that image.
+
+It needs Docker, and a network: the sign-in link comes from Tailscale's servers, so the `image` and `publish` jobs fail if they are down. Nobody opens the link. What follows the sign-in is covered by `check-init.sh` and by the on-server checks in [install.md](install.md#7-check-it-on-the-server). Without Docker the script still checks the template, the sample config and the Dockerfile, then fails.
 
 ## Changing the gates
 
