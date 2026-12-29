@@ -118,3 +118,14 @@ Verify: on the author's Unraid server, the author's listed account sees its fold
 - Open question: if Unraid 7's per-container Tailscale integration serves both ports to Shelf over `127.0.0.1`, should Shelf's image drop `tailscaled`? That amends AD-2 (and E01-REQ-33 to E01-REQ-35), so it goes to the architect with the finding; it would also settle the uid question above.
 - Decision: 2026-12-23 — the author put the audit folder inside Shelf's state directory (`<state dir>/audit/`); this story fixes the state directory's name, `/config/state` until then (story 12).
 - From story 11: COPY --chmod=0644 on a file also gives a directory it creates 0644, so a non-root Shelf cannot enter /config. Set modes in the build stage, as deploy/dev/shelf.Dockerfile does. That file is the dev-only build this story replaces.
+- On-server results, 2026-12-28, on the author's server with the `edge` image:
+  - E01-REQ-35: Serve maps 443 to `127.0.0.2:8080` and 8443 to `127.0.0.2:8443`, tailnet only. On the author's phone, the app opens on 443 and `:8443/anything` gives 404. Pass.
+  - E01-REQ-36: from another container on the same bridge network, ports 8080 and 8443 on Shelf's address gave `Connection refused`. From another tailnet computer, port 8080 failed to connect after 90 ms, so refused, not timed out. Pass.
+  - E01-REQ-14: with the author's own login taken out of `shelf.toml` for the test, Shelf answered **Forbidden** with a request ID, and the log held one audit entry with result `refused`. The config was then restored. Pass.
+  - E01-REQ-33: `tailscaled` and `/shelf` run as uid 99, neither as root. Pass.
+  - E01-REQ-38: Shelf's VmRSS was 16,368 kB; the limit is 100 MB. Whether it had been idle for 5 minutes was not confirmed. Pass.
+  - E01-REQ-39: `bridge`, all capabilities dropped, `no-new-privileges`, and the one view-only folder mounted read-only. Pass.
+  - E01-REQ-55: `shelf.toml` is `0 0 644` and Shelf's user cannot write it; `state` and `tailscale` are `99 100 700`. Pass.
+  - E01-REQ-41 (OKR-2): the install was not timed. The author recalls that adding the container from the template was "pretty quick" and that it started fast.
+- Not run on the server: ending `tailscaled` or Shelf by hand to see the container stop (E01-REQ-34); CI does this on the production image (`deploy/ci/check-image.sh`). After a restart, port 443 answered; port 8443 was not opened again.
+- Deferred: 2026-12-28 — whether Unraid's own per-container Tailscale can serve both ports (E01-REQ-57). The two open questions above still wait for it. Epic 2 does not depend on it.
