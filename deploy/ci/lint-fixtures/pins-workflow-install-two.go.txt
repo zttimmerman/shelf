@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=want only 'run: go install
+        run: go install example.com/a@latest && go install "example.com/b@${B_VERSION}"

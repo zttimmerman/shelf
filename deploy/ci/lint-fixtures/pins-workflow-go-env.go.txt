@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/scan.yml expect=pins-check match=GOTOOLCHAIN is auto
+  GOTOOLCHAIN: auto

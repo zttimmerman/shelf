@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=a container or service image is not allowed
+    container: golang:latest

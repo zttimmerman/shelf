@@ -157,6 +157,7 @@ Any change to the vendored file goes through one pull request that:
 ## Confirmation
 
 - Story 1.5: `TestVendoredHTMXMatchesPin` passes on the vendored file and fails on a changed one.
+  Since 2026-12-29 this test is `TestVendoredFilesMatchPins`, and it covers every vendored file.
 - Story 1.5: a template test renders each page and fails on any `<script src>` or stylesheet that does not start with `/static/`, and checks the `htmx-config` meta tag matches this record.
 - The CSP header test (INV-06) passes unchanged; this record needs no new CSP source.
 - E02's browser test loads app pages under the real CSP and fails on any CSP violation, which also covers the htmx settings.

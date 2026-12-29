@@ -2,8 +2,9 @@
 # check-lint-gates.sh proves that each lint gate in .golangci.yml fails when it
 # should, and checks what lint alone cannot see: the gate-config pin, the
 # pin on the one file with raw syscalls, the dependency pins
-# (deploy/ci/pins.txt), and the repo tree (files, directives,
-# imports and suppressions that build tags or odd paths would hide from lint).
+# (deploy/ci/pins.txt, for go.mod, go.sum, the Dockerfiles and the workflows),
+# and the repo tree (files, directives, imports and suppressions that build tags
+# or odd paths would hide from lint).
 # docs/ci-gates.md lists every check. Changes to this script, its fixtures,
 # pins.txt or .golangci.yml need the author's review.
 #
@@ -48,11 +49,14 @@ golangci_sha256=95cbde635908a0e414f975cd40d955d5bb282d57b23c796c979b14cc521c2b05
 raw_syscall_file=internal/fsroot/landlock_syscall.go
 raw_syscall_sha256=ade3a2ed87173d1fa036fb72ab2f442da5a5f21f9696eae257f5a00de02e085d
 
+# The Landlock ADR's probe: a module and a Dockerfile that are never shipped.
+landlock_probe=_bmad-output/initiative-shelf-v1/decision-record-landlock/probe
+
 # Directories holding a separate Go module, which the Shelf module cannot
 # import (go.mod allows no replace). Their files are skipped by the tree
 # checks; any other nested go.mod fails.
 nested_modules=(
-	_bmad-output/initiative-shelf-v1/decision-record-landlock/probe
+	"$landlock_probe"
 	deploy/dev/standin
 )
 
@@ -131,10 +135,206 @@ config_pin_check() {
 
 # --- Dependency pins (deploy/ci/pins.txt) ----------------------------------
 
+# workflows_check DIR: every workflow installs the pinned Go, every tool and
+# action has an exact version, and these and the GO* settings are the same
+# everywhere. Uses _bad and go_pin of pins_check.
+workflows_check() {
+	local dir=$1 before=$_bad f line n go_lines setups versions key value
+	local -a files=()
+	local -A seen=() seen_in=()
+	local re_go='^[[:space:]]*GO_VERSION: (.*)$'
+	local re_use='^[[:space:]]*go-version: \$\{\{ env\.GO_VERSION \}\}$'
+	local re_tool='^[[:space:]]*([A-Z0-9_]+_VERSION): (v[0-9]+\.[0-9]+\.[0-9]+)$'
+	local re_action='^[[:space:]]*(- )?uses: ([A-Za-z0-9-]+/[A-Za-z0-9._/-]+)@([0-9a-f]{40})([[:space:]]+#.*)?$'
+	local re_env='^[[:space:]]*(GO[A-Z0-9]*): (.*)$'
+	local re_install='^[[:space:]]*run: go install "[A-Za-z0-9._/-]+@\$\{[A-Z0-9_]+_VERSION\}"$'
+	# Anything that looks like one of these but is not in the form above fails.
+	local re_any_tool='_VERSION["'\'']?[[:space:]]*:' re_any_action='uses["'\'']?[[:space:]]*:'
+	local re_any_install='go[[:space:]]+install' re_fetch='go[[:space:]]+(get([[:space:]]|$)|run[[:space:]].*@)'
+	local re_image='(^|[^A-Za-z0-9_-])(container|services)["'\'']?[[:space:]]*:'
+	mapfile -t files < <(cd "$dir" && find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) | LC_ALL=C sort)
+	if [[ ${#files[@]} -eq 0 ]]; then
+		fail ".github/workflows: no workflow found"
+		return
+	fi
+	for f in "${files[@]}"; do
+		n=0 go_lines=0 setups=0 versions=0
+		while IFS= read -r line || [[ -n $line ]]; do
+			n=$((n + 1)) key=''
+			[[ ! $line =~ ^[[:space:]]*# ]] || continue
+			if [[ $line =~ $re_go ]]; then
+				go_lines=$((go_lines + 1))
+				[[ ${BASH_REMATCH[1]} == "\"$go_pin\"" ]] ||
+					fail "$f:$n: GO_VERSION is ${BASH_REMATCH[1]}, not the pinned Go \"$go_pin\""
+			elif [[ $line =~ $re_use ]]; then
+				versions=$((versions + 1))
+			elif [[ $line == *GO_VERSION* || $line == *go-version* ]]; then
+				fail "$f:$n: the Go version comes only from the workflow's one GO_VERSION: $line"
+			elif [[ $line =~ $re_tool || $line =~ $re_env ]]; then
+				key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+			elif [[ $line =~ $re_action ]]; then
+				key=${BASH_REMATCH[2],,} value=${BASH_REMATCH[3]}
+				[[ $key != actions/setup-go ]] || setups=$((setups + 1))
+			elif [[ $line =~ $re_any_tool ]]; then
+				fail "$f:$n: the version of a tool is not an exact vX.Y.Z: $line"
+			elif [[ $line =~ $re_any_action ]]; then
+				fail "$f:$n: an action is not OWNER/REPO@<commit SHA>: $line"
+			elif [[ $line =~ $re_any_install && ! $line =~ $re_install ]]; then
+				fail "$f:$n: want only 'run: go install \"PACKAGE@\${NAME_VERSION}\"': $line"
+			elif [[ $line =~ $re_fetch ]]; then
+				fail "$f:$n: go get, and go run of another module, are not allowed: $line"
+			elif [[ $line =~ $re_image ]]; then
+				fail "$f:$n: a container or service image is not allowed: $line"
+			fi
+			[[ -n $key ]] || continue
+			if [[ ! -v seen[$key] ]]; then
+				seen[$key]=$value seen_in[$key]=$f
+			elif [[ ${seen[$key]} != "$value" ]]; then
+				fail "$f:$n: $key is $value, but ${seen[$key]} in ${seen_in[$key]}"
+			fi
+		done <"$dir/$f"
+		[[ $setups -eq $versions ]] || fail "$f: $setups setup-go steps, but $versions with a go-version"
+		[[ $go_lines -le 1 && ($setups -eq 0 || $go_lines -eq 1) ]] || fail "$f: want one GO_VERSION, found $go_lines"
+	done
+	[[ $_bad -ne $before ]] || ok "workflows: Go $go_pin, and one exact version of each tool and action"
+}
+
+# instruction_check FILE LINE TEXT: one Dockerfile instruction, continuation
+# lines joined. Only the forms listed here pass, so a new way to bring something
+# into an image fails until it is added, instead of being guessed at. Uses _bad,
+# go_pin, downloads, used, stages, golang and golang_in of its callers.
+instruction_check() {
+	local at="$1:$2" file=$1 text=$3 inst args name word addr
+	local -a words=() parts=()
+	local re_from='^([^[:space:]]+)([[:space:]]+[Aa][Ss][[:space:]]+([A-Za-z0-9._-]+))?[[:space:]]*$'
+	local re_get='(^|&&)[[:space:]]*curl -fsSL -o ([A-Za-z0-9._/-]+) (https://[A-Za-z0-9._/:%+-]+)[[:space:]]+&& echo "([0-9a-f]{64})  ([A-Za-z0-9._/-]+)" \| sha256sum -c -[[:space:]]*(&&|$)'
+	local re_pinned='^[a-z0-9._/:-]+@sha256:[0-9a-f]{64}$'
+	read -r inst args <<<"$text"
+	case ${inst^^} in
+	WORKDIR | USER | ENTRYPOINT) ;;
+	FROM)
+		if [[ ! $args =~ $re_from ]]; then
+			fail "$at: FROM not in the form 'IMAGE [AS NAME]': $args"
+			return
+		fi
+		name=${BASH_REMATCH[1]} word=${BASH_REMATCH[3]}
+		if [[ $name != scratch && ! -v stages[${name,,}] ]]; then
+			[[ $name =~ $re_pinned ]] || fail "$at: base image not pinned by digest: $name"
+			if [[ $name == *golang* ]]; then
+				[[ $name == "golang:$go_pin@"* || $name == "golang:$go_pin-"* ]] ||
+					fail "$at: base image is not the pinned Go $go_pin: $name"
+				if [[ -z $golang ]]; then
+					golang=$name golang_in=$file
+				elif [[ $name != "$golang" ]]; then
+					fail "$at: base image differs from the one in $golang_in: $name"
+				fi
+			fi
+		fi
+		[[ -z $word ]] || stages[${word,,}]=1
+		;;
+	COPY)
+		read -ra words <<<"$args"
+		for word in "${words[@]}"; do
+			case $word in
+			--from=*)
+				name=${word#--from=}
+				[[ -n $name && -v stages[${name,,}] ]] || fail "$at: COPY from something other than a stage of this file: $args"
+				;;
+			--* | *'<<'*) fail "$at: COPY with $word is not allowed: $args" ;;
+			esac
+		done
+		;;
+	RUN)
+		while [[ $args =~ $re_get ]]; do
+			addr=${BASH_REMATCH[3]}
+			if [[ ${BASH_REMATCH[5]} != "${BASH_REMATCH[2]}" ]]; then
+				fail "$at: the checksum is for ${BASH_REMATCH[5]}, but the download is ${BASH_REMATCH[2]}"
+			fi
+			if [[ ! -v downloads[$addr] ]]; then
+				fail "$at: download not in pins.txt: $addr"
+			else
+				used[$addr]=1
+				[[ ${BASH_REMATCH[4]} == "${downloads[$addr]}" ]] ||
+					fail "$at: checksum ${BASH_REMATCH[4]} is not the pinned ${downloads[$addr]} for $addr"
+			fi
+			args=${args/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} true ${BASH_REMATCH[6]}"}
+		done
+		# Only the options in use: others can run a program (go build -toolexec,
+		# tar -I, --to-command, --checkpoint-action).
+		mapfile -t parts <<<"${args//&&/$'\n'}"
+		for word in "${parts[@]}"; do
+			read -r word <<<"$word"
+			while [[ $word =~ ^(CGO_ENABLED=0|GOWORK=off|GOTOOLCHAIN=local)[[:space:]]+(.*)$ ]]; do word=${BASH_REMATCH[2]}; done
+			case $word in
+			*[\;\|\&\<\>\`\$]*) ;;
+			'go build '* | 'tar -xzf '*)
+				read -ra words <<<"${word#tar -xzf }"
+				for name in "${words[@]}"; do
+					case $name in
+					-trimpath | -o | -C | --strip-components=[0-9] | --no-same-owner) ;;
+					-* | *[\"\'\\]*) fail "$at: option not allowed: $name" ;;
+					esac
+				done
+				continue
+				;;
+			true | 'go mod download' | 'deploy/ci/build-release.sh '*) continue ;;
+			'mkdir '* | 'chmod '* | 'chown '* | 'cp '*) continue ;;
+			esac
+			fail "$at: command not allowed: $word (a download is: curl -fsSL -o FILE ADDRESS && echo \"SHA256  FILE\" | sha256sum -c -, with its pin in pins.txt)"
+		done
+		;;
+	*) fail "$at: instruction not allowed: $text" ;;
+	esac
+}
+
+# dockerfiles_check DIR MODE: every Dockerfile that builds something we run uses
+# the pinned Go and brings in only pinned downloads. Uses _bad, go_pin and
+# downloads of pins_check. MODE is as for list_files.
+dockerfiles_check() {
+	local dir=$1 before=$_bad f line n at text golang='' golang_in=''
+	local -a all=() files=()
+	local -A used=() stages=()
+	mapfile -d '' all < <(list_files "$dir" "$2")
+	for f in "${all[@]}"; do
+		[[ $f != "$landlock_probe"/* ]] || continue
+		[[ ${f##*/} != *[Dd]ockerfile* && ${f##*/} != *[Cc]ontainerfile* ]] || files+=("$f")
+	done
+	for f in deploy/Dockerfile "$standin/Dockerfile"; do
+		[[ -f $dir/$f ]] || fail "$f: missing"
+	done
+	for f in "${files[@]}"; do
+		n=0 at=0 text='' stages=()
+		while IFS= read -r line || [[ -n $line ]]; do
+			n=$((n + 1))
+			if [[ $line =~ ^[[:space:]]*# ]]; then
+				# Docker drops comments, even between continuation lines, but
+				# reads its own directives from them.
+				[[ ! $line =~ ^[[:space:]]*#[[:space:]]*[A-Za-z]+[[:space:]]*= ]] || fail "$f:$n: parser directive not allowed: $line"
+				continue
+			fi
+			[[ -n $text ]] || at=$n
+			if [[ $line =~ \\[[:space:]]*$ ]]; then
+				text+=${line%\\*}
+				continue
+			fi
+			text+=$line
+			[[ ! $text =~ [^[:space:]] ]] || instruction_check "$f" "$at" "$text"
+			text=''
+		done <"$dir/$f"
+		[[ -z $text ]] || fail "$f:$at: the last line continues: $text"
+	done
+	for f in "${!downloads[@]}"; do
+		[[ -v used[$f] ]] || fail "deploy/ci/pins.txt: no Dockerfile uses the pinned download $f"
+	done
+	[[ $_bad -ne $before ]] || ok "Dockerfiles: Go $go_pin, and only the ${#downloads[@]} pinned download(s): ${files[*]}"
+}
+
+# pins_check DIR MODE: MODE is as for list_files.
 pins_check() {
 	local dir=$1 _bad=0 line word go_pin='' mods want_list got_first
 	local -a req_pins=() sum_pins=() direct=()
-	local -A req_seen=()
+	local -A req_seen=() downloads=()
+	local re_download='^download ([0-9a-f]{64}) (https://[A-Za-z0-9._/:%+-]+)$'
 	local pins=$dir/deploy/ci/pins.txt
 	if [[ ! -f $pins ]]; then
 		fail "deploy/ci/pins.txt: missing"
@@ -153,6 +353,15 @@ pins_check() {
 			[[ $line != *'// indirect' ]] && direct+=("${line%% *}")
 			;;
 		'sum '*) sum_pins+=("${line#sum }") ;;
+		'download '*)
+			if [[ ! $line =~ $re_download ]]; then
+				fail "deploy/ci/pins.txt: want 'download <sha256> <https address>': $line"
+			elif [[ -v downloads[${BASH_REMATCH[2]}] ]]; then
+				fail "deploy/ci/pins.txt: more than one pin for ${BASH_REMATCH[2]}"
+			else
+				downloads[${BASH_REMATCH[2]}]=${BASH_REMATCH[1]}
+			fi
+			;;
 		*) fail "pins.txt: unrecognized line: $line" ;;
 		esac
 	done <"$pins"
@@ -252,6 +461,9 @@ pins_check() {
 	else
 		fail ".golangci.yml: depguard allow list is not exactly \$gostd, shelf and the direct modules in pins.txt:"$'\n'"$allow"
 	fi
+
+	dockerfiles_check "$dir" "$2"
+	workflows_check "$dir"
 	return $_bad
 }
 
@@ -556,14 +768,14 @@ messages_check() {
 
 run_check "config pin" config_pin_check
 run_check "messages" messages_check
-run_check "pins" pins_check "$repo"
+run_check "pins" pins_check "$repo" git
 run_check "tree" tree_check "$repo" git
 run_check "stand-in" standin_check "$repo" git
 
 # --- Fixtures ---------------------------------------------------------------
 
-# The base copy: go.mod, go.sum, .golangci.yml, pins.txt and every top-level
-# directory that holds a .go file, as a commit would hold them.
+# The base copy: go.mod, go.sum, .golangci.yml, pins.txt, the workflows and every
+# top-level directory that holds a .go file, as a commit would hold them.
 base="$work/base"
 mkdir -p "$base"
 if list_files "$repo" git >"$work/all-files"; then
@@ -575,7 +787,7 @@ if list_files "$repo" git >"$work/all-files"; then
 	: >"$work/base-files"
 	for f in "${all_files[@]}"; do
 		case $f in
-		go.mod | go.sum | .golangci.yml | deploy/ci/pins.txt) printf '%s\0' "$f" >>"$work/base-files" ;;
+		go.mod | go.sum | .golangci.yml | deploy/ci/pins.txt | .github/workflows/*) printf '%s\0' "$f" >>"$work/base-files" ;;
 		*/*) [[ -v top[${f%%/*}] ]] && printf '%s\0' "$f" >>"$work/base-files" ;;
 		esac
 	done
@@ -605,7 +817,7 @@ else
 fi
 run_check "base tree" tree_check "$base" find
 run_check "base stand-in" standin_check "$base" find
-run_check "base pins" pins_check "$base"
+run_check "base pins" pins_check "$base" find
 
 shopt -s nullglob
 cases=("$fixtures"/*.go.txt)
@@ -668,7 +880,7 @@ for fx in "${cases[@]}"; do
 	tree-check | pins-check | standin-check)
 		case $expect in
 		tree-check) out=$(tree_check "$dir" find 2>&1) ;;
-		pins-check) out=$(pins_check "$dir" 2>&1) ;;
+		pins-check) out=$(pins_check "$dir" find 2>&1) ;;
 		standin-check) out=$(standin_check "$dir" find 2>&1) ;;
 		esac
 		code=$?

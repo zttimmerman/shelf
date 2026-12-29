@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=an action is not OWNER/REPO@<commit SHA>
+      - uses: example/tool@v1

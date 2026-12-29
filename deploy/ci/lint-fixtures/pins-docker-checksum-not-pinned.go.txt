@@ -1,0 +1,4 @@
+// lint-gate: target=deploy/Dockerfile expect=pins-check match=is not the pinned c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+RUN curl -fsSL -o /tmp/tailscale.tgz https://pkgs.tailscale.com/stable/tailscale_1.106.6_amd64.tgz \
+	&& echo "0000000000000000000000000000000000000000000000000000000000000000  /tmp/tailscale.tgz" | sha256sum -c -

@@ -4,6 +4,8 @@ Every pull request runs `.github/workflows/ci.yml`. Its seven gate jobs enforce 
 
 After a merge to `main`, once `gates` has passed, the `publish` job builds the image from the same commit, runs `check-image.sh` on it in full, and pushes that image to `ghcr.io/zttimmerman/shelf` as `sha-<commit>`. It also pushes it as `edge`, but only if the commit is still the tip of `main`, so running an old workflow again does not move `edge` back. A run uses the scripts of its own commit, so this does not hold for runs from before 2026-12-29: do not run those again. If the newest commit fails a gate, `edge` stays where it was until a later one passes. Each commit on `main` has a run of its own, which a later merge does not cancel. `publish` is not a gate, and it never runs for a pull request. It is the only job that may write packages, and only its push step gets the token, besides `actions/checkout`, which needs it. These images are pre-releases: signatures and an SBOM come with the first release (INV-15, E05).
 
+A second workflow, `.github/workflows/scan.yml`, looks every day for known flaws in what the image holds ([below](#the-daily-scan)). It is not a gate.
+
 | Job | What it runs |
 |---|---|
 | `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, the same tests again with the race detector (`-race`, which needs cgo), and 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder |
@@ -33,6 +35,13 @@ It runs every check, prints `ok` or `FAIL` for each, and exits non-zero on any `
 - **Gate-config pin**: `.golangci.yml` must match the SHA-256 recorded in the script. Every rule, exclusion and setting in it is a gate.
 - **Messages**: every forbidigo `msg` and depguard `desc` is distinct, none contains another, and each is the `match=` of a fixture for that linter. A new ban therefore needs a fixture.
 - **Dependency pins** (`deploy/ci/pins.txt`): `go.sum` holds exactly the pinned lines. `go.mod` holds exactly the module line, the pinned `go` line and the pinned requires; a `toolchain`, `godebug`, `replace`, `exclude`, `retract`, `tool` or `ignore` directive fails. `go list -m all` lists only Shelf and the pinned modules, and the depguard allow list is exactly `$gostd`, Shelf and the pinned direct modules.
+- **Dockerfiles** (`deploy/Dockerfile`, the stand-in's, and any other but the Landlock probe's):
+  - every `golang` base image has the `go` version in `pins.txt` as its tag, and all of them have the same digest; every base image is pinned by digest;
+  - a download has exactly the form `curl -fsSL -o FILE ADDRESS && echo "SHA256  FILE" | sha256sum -c -`, and a `download` line in `pins.txt` with the same address and checksum; a `download` line that no Dockerfile uses fails;
+  - only the instructions and `RUN` commands listed in `instruction_check` are allowed, so `ADD`, `wget`, `apk add`, `go install` and `COPY --from` another image fail, and so does anything new until it is added there. `go build` and `tar` may have only the options in use, because others can run a program.
+- **Workflows** (`.github/workflows/`): `GO_VERSION` is the `go` version in `pins.txt`, and every `setup-go` step uses it.
+  - Every `uses:` is `OWNER/REPO@<commit SHA>`, and every other `*_VERSION` is an exact `vX.Y.Z`. These and the `GO*` settings have the same value wherever they are set. A setting that a workflow leaves out is not noticed.
+  - A tool is installed only by `run: go install "PACKAGE@${NAME_VERSION}"`. `go get`, `go run` with an `@`, and `container:` and `services:` images fail.
 - **Repo tree**, over every file git would commit, minus the allowlisted nested modules (the Landlock probe and the identity stand-in):
   - `internal/fsroot/landlock_syscall.go` matches the SHA-256 recorded in the script;
   - no other nested `go.mod`, no `go.work`, no `vendor/` directory;
@@ -103,6 +112,7 @@ It builds `deploy/Dockerfile` and runs the image as Unraid does: with the templa
 
 - the template (`deploy/unraid/shelf.xml`): bridge network, no port, no variable, every capability dropped, `no-new-privileges`, and mounts that match the sample config; and that the sample config trusts `127.0.0.1` only;
 - that every base image is pinned by digest and that the Dockerfile has no BuildKit-only syntax;
+- that the Go which built Shelf is the one in `pins.txt`: a base image's digest wins over its tag, so the tag proves nothing;
 - the size, at most 150 MB unpacked; X-8 and X-9 and their self-test; and the binary checks on the Shelf binary copied out of the image;
 - that every process runs as 99:100 with no capability, that `tailscaled` is in userspace mode, and that the first start logs a sign-in link;
 - that a forged login gets "connection refused" from another container, and on `127.0.0.1` inside this one, on both ports, with no audit line (threat S1);
@@ -114,9 +124,32 @@ Given an image name, it keeps the image under that name if every check passes. `
 
 It needs Docker, and a network: the sign-in link comes from Tailscale's servers, so the `image` and `publish` jobs fail if they are down. Nobody opens the link. What follows the sign-in is covered by `check-init.sh` and by the on-server checks in [install.md](install.md#7-check-it-on-the-server). Without Docker the script still checks the template, the sample config and the Dockerfile, then fails.
 
+## Vendored files
+
+`go test ./web` holds every file in `web/static/` to a SHA-256 in `web/htmx_pin_test.go`, except Shelf's own, which the test lists by name. A new file there fails until it is in one of the two lists.
+
+## The daily scan
+
+`.github/workflows/scan.yml` runs `deploy/ci/scan-image-inputs.sh` every day on `main`, by hand (`gh workflow run scan.yml`), and on a pull request that changes the scan, `pins.txt` or `deploy/Dockerfile`. It is not one of the `gates`: a new flaw in Tailscale must not block a merge that has nothing to do with it.
+
+The script builds Shelf as a release, downloads Tailscale by its pin in `pins.txt`, and runs `govulncheck` on `shelf`, `tailscale` and `tailscaled`. It fails on:
+
+- a flaw in Shelf, or one in Tailscale that is not on the `accepted` list in the script;
+- a flaw accepted for the pinned Tailscale that is in neither program: its line is stale, or the scan no longer sees flaws;
+- a newer stable Tailscale, while the pinned version has accepted flaws;
+- a build, download, scanner or flaw database that does not work.
+
+Accepted flaws are listed in every run. Each is accepted for one Tailscale version, so an update empties the list by itself. To accept another one, the author adds a line to it.
+
+A flaw in Tailscale counts if the program holds one of the functions it is in. One that is only in a module the program uses is printed as a `note`, and is not a failure. The release build of Shelf has no symbol table, so there `govulncheck` counts a flaw anywhere in a module that Shelf uses, the standard library included. The `vuln` gate, which reads the source, says whether Shelf calls it.
+
+When the scan fails on `main`, a second job, the only one that may write issues, runs `deploy/ci/report-scan.sh`. It opens an issue that mentions the author, or comments on the open one if the report has changed. Nothing closes the issue but the author; if the scan still fails, the next run opens a new one. Both scripts have a `--self-test`, which runs on such a pull request.
+
+**Not covered:** the packages of the Alpine base image (busybox, musl, OpenSSL and the rest). That needs another scanner, which would be a new dependency. Only a new base image digest updates them. The scan also reads what `main` would build now, not the published image or the one that is running. And nothing notices if the schedule stops or the `report` job fails: a missing daily run in the Actions tab is the only sign.
+
 ## Changing the gates
 
-`.github/workflows/ci.yml`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `deploy/Dockerfile` (its digests and checksums are pins), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a change to them needs the author's review, not just a green run. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal. In the same way, an edit to `internal/fsroot/landlock_syscall.go` must update `raw_syscall_sha256`.
+`.github/workflows/`, `.golangci.yml`, everything under `deploy/ci/` (scripts, fixtures, `pins.txt`), `deploy/Dockerfile` (its digests and checksums are pins), `go.mod`, `go.sum` and `docs/security-invariants.md` are the gates. They come from the pull request under test, so a change to them needs the author's review, not just a green run. An edit to `.golangci.yml` must also update `golangci_sha256` in `check-lint-gates.sh`; that line in a diff is the signal. In the same way, an edit to `internal/fsroot/landlock_syscall.go` must update `raw_syscall_sha256`.
 
 ### Bumping a dependency
 
@@ -128,9 +161,18 @@ A new version of a module already in `pins.txt` changes only `go.mod`, `go.sum` 
 
 A go-toml upgrade also amends the TOML parser ADR (`_bmad-output/initiative-shelf-v1/decision-record-toml-parser/decision-record-toml-parser.md`), which pins the version. A new module needs its own ADR (INV-15) and an entry in the depguard allow list, which changes `.golangci.yml` and so its hash.
 
+### Bumping Go
+
+The version is in several places, and `check-lint-gates.sh` fails until they agree:
+
+1. The `go` line in `pins.txt`, in `go.mod` and in `deploy/dev/standin/go.mod`.
+2. The `golang` tag and digest in `deploy/Dockerfile` and `deploy/dev/standin/Dockerfile`. `check-image.sh` proves that the digest is that Go for the production image only; the stand-in's is held to the same digest.
+3. `GO_VERSION` in `ci.yml` and `scan.yml`.
+4. The version in the architecture's stack table, which no check reads.
+
 ### Bumping Tailscale
 
-`deploy/Dockerfile` pins the version and the SHA-256 of the archive, as published next to it. Change both, and the version in the architecture's stack table. Then compare `serve.go`'s header code with the stand-in (stand-in ADR), and check two things the design rests on: `tailscaled` still forwards unhandled tailnet ports to `127.0.0.1` only (threat S1), and the commands and output that `deploy/init.sh` reads are the same.
+`pins.txt` and `deploy/Dockerfile` both hold the address and the SHA-256 of the archive, as published next to it. Change both, the folder name in the Dockerfile's `tar` command, and the version in the architecture's stack table. The fixture `pins-docker-checksum-not-pinned.go.txt` holds the current pin too: the address in its body, and the checksum in its `match=`. The flaws accepted for the old version no longer count: run `deploy/ci/scan-image-inputs.sh`, and take their lines out. Then compare `serve.go`'s header code with the stand-in (stand-in ADR), and check two things the design rests on: `tailscaled` still forwards unhandled tailnet ports to `127.0.0.1` only (threat S1), and the commands and output that `deploy/init.sh` reads are the same.
 
 ## Known gaps
 

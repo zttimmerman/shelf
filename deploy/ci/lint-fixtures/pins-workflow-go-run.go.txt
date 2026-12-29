@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=go get, and go run of another module
+        run: go run example.com/a@latest

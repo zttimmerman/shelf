@@ -1,0 +1,29 @@
+// lint-gate: target=deploy/ci/pins.txt expect=pins-check match=no Dockerfile uses the pinned download https://example.com/unused.tgz
+# Shelf's exact dependency pins, read by deploy/ci/check-lint-gates.sh.
+# A dependency bump edits only go.mod, go.sum and this file; see
+# docs/ci-gates.md for the procedure, and for bumping Go or Tailscale. A new
+# module (not a new version of a listed one) also needs an ADR (INV-15) and the
+# depguard allow list.
+#
+#   go <version>                      the go.mod go line, the golang base image
+#                                     of each Dockerfile, and GO_VERSION in each
+#                                     workflow
+#   require <module> <version>        a go.mod require line; add " // indirect"
+#                                     for an indirect one
+#   sum <go.sum line>                 one go.sum line, exactly
+#   download <sha256> <address>       a file that a Dockerfile downloads.
+#                                     deploy/ci/scan-image-inputs.sh scans it
+#
+# go.mod holds exactly the module line, the go line and these requires; go.sum
+# holds exactly these lines.
+
+go 1.27.5
+
+# TOML parser ADR (decision-record-toml-parser).
+require github.com/pelletier/go-toml/v2 v2.4.3
+sum github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdDPYVpY=
+sum github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
+
+# The version the architecture pins.
+download c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7 https://pkgs.tailscale.com/stable/tailscale_1.106.6_amd64.tgz
+download c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7 https://example.com/unused.tgz
