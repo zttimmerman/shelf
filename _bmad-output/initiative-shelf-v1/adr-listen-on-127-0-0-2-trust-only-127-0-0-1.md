@@ -1,0 +1,5 @@
+# Shelf listens on 127.0.0.2 and trusts only 127.0.0.1
+
+Accepted by the author. The decision dates from 2026-12-25, and this record from 2026-12-28.
+
+Shelf trusts Tailscale's identity headers only from the addresses in `trusted_proxies`, which is `127.0.0.1` in the container (INV-10). In userspace mode, `tailscaled` forwards every tailnet port that Serve does not handle to the same port on `127.0.0.1`, and those connections also come from `127.0.0.1`. If Shelf listened there, a tailnet device could connect directly, send its own identity header and sign in as anyone (threat S1). Shelf therefore opens both listeners on `127.0.0.2`, where `tailscaled` never forwards, and Serve's two targets name that address. Serve still connects from `127.0.0.1`, so `trusted_proxies` stays `127.0.0.1`. Do not make the two addresses the same. The decision comes from the [story 1.7 plan](tickets/epic-sign-in-and-browse/tickets/story-shelf-runs-as-one-container-on-unraid-7-plan.md) and commit `57835b6`. It governs INV-10 and E01-REQ-36. `deploy/ci/check-image.sh` and `TestNotOnTailscaledForwardAddress` check it.
