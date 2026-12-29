@@ -10,7 +10,7 @@ sources:
   - _bmad-output/initiative-shelf-v1/prd-shelf-v1/prd-shelf-v1.md
 after: [epic-sign-in-and-browse]
 refined: false
-risk: medium
+risk: high
 ---
 
 # View media
@@ -31,7 +31,7 @@ The author opens a photo or MP4 on their phone in the detailed view, seeks it wi
 
 ## Boundaries
 
-- Non-goal: MKV and HEIC conversion (E03); downloads and changes (E04).
+- Non-goal: MKV and HEIC conversion, and video thumbnails (E03); downloads and changes (E04).
 - Saved for this epic: swipe between files; back to the folder; open the detailed view in a new tab.
 
 ## References
@@ -40,3 +40,13 @@ The author opens a photo or MP4 on their phone in the detailed view, seeks it wi
 - prd — _bmad-output/initiative-shelf-v1/prd-shelf-v1/prd-shelf-v1.md, section Epic map
 - architecture — _bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md
 - security — _bmad-output/initiative-shelf-v1/threat-model.md, section Findings (STRIDE)
+
+## Notes
+
+- Decision: 2026-12-29 — the author agreed five stories, in this order, as one lane: (1) open a photo in the detailed view, (2) play and seek video and audio, (3) see thumbnails in a listing, (4) move between files, (5) read a text file. All are high risk but 4, which is low.
+- Decision: 2026-12-29 — the epic's risk is high, not medium: it is the first to serve file contents. High-risk stories get the thorough review, and filesystem tests run with `TMPDIR` on `/data` (E01 retrospective, process lessons).
+- Decision: 2026-12-29 — the [security review](../../plan-e02-security-review.md) runs before the requirements and story files are written. It can change stories 3 and 5.
+- Decision: 2026-12-29 — F13 (the files listener filters identity headers) and F19 (misleading file names, in the detailed view and the listing) go into story 1. The vendored-file checksum rule (A11) is already enforced by `TestVendoredFilesMatchPins`.
+- Decision: 2026-12-29 — text opens in a modal, for `.txt`, `.md`, `.rtf` and other common text types.
+- Decision: 2026-12-29 — the author wants video thumbnails if possible, as a separate story if they are too much here. They need the E03 sandbox, so they are saved for E03. Until then a video shows a placeholder.
+- Open question: text preview's size cap, what happens above it, and encodings; whether `.md` and `.rtf` show as plain source or formatted; whether a text file also has its own detailed-view address.
