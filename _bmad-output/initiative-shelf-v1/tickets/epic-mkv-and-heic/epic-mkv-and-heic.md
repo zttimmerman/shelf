@@ -32,6 +32,7 @@ An H.264 MKV and an HEVC MKV play and seek on the author's phone and Mac, and HE
 ## Boundaries
 
 - Non-goal: full video conversion and subtitles (post-v1).
+- Saved for this epic: video thumbnails, as a story of their own, through the sandbox and into the thumbnail cache from E02 (author, 2026-12-29).
 
 ## References
 
