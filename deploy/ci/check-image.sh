@@ -22,7 +22,9 @@
 # What happens after the sign-in needs a tailnet: check-init.sh covers it with
 # stubs, and docs/install.md lists what the author checks on the server.
 #
-# Usage: deploy/ci/check-image.sh
+# Usage: deploy/ci/check-image.sh [IMAGE]
+# With IMAGE, the image stays under that name if every check passes, for
+# publish-image.sh to push. Otherwise it is removed.
 # Needs Docker, Go, python3 and a network: the first start asks Tailscale's
 # servers for a sign-in link, which nobody opens. Prints ok or FAIL per check,
 # and exits non-zero on any FAIL.
@@ -31,7 +33,8 @@ set -uo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 max_image=150000000 # bytes, unpacked
 max_memory=100000   # kB
-image=shelf-image-check:ci
+image=${1:-shelf-image-check:ci}
+keep=${1:+yes}
 name=shelf-image-check # the container, its network and the prefix of its volumes
 
 fails=0
@@ -67,7 +70,7 @@ clean_docker() {
 cleanup() {
 	if [[ -n $have_docker ]]; then
 		clean_docker
-		docker image rm --force "$image" >/dev/null 2>&1
+		[[ -n $keep && $fails -eq 0 ]] || docker image rm --force "$image" >/dev/null 2>&1
 	fi
 	rm -rf "$work"
 }
@@ -367,7 +370,13 @@ fi
 have_docker=1
 clean_docker # what an earlier run may have left
 
-if ! docker build --file "$repo/deploy/Dockerfile" --tag "$image" "$repo" 2>&1 | tee "$work/build.log"; then
+if ! revision=$(git -C "$repo" rev-parse HEAD); then
+	fail "cannot tell which commit this is"
+	finish
+fi
+if ! docker build --file "$repo/deploy/Dockerfile" --tag "$image" \
+	--label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY:-zttimmerman/shelf}" \
+	--label "org.opencontainers.image.revision=$revision" "$repo" 2>&1 | tee "$work/build.log"; then
 	fail "the image does not build:"$'\n'"$(tail -n 25 "$work/build.log")"
 	finish
 fi

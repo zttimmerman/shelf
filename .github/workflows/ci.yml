@@ -15,8 +15,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run. Each commit on main has a
+# group of its own: in a shared one GitHub cancels a run that is still waiting,
+# and that commit would miss its gates and its image.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -203,10 +206,20 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
+          token: "" # as in publish
       - name: Init script, against stubs
         run: deploy/ci/check-init.sh
+      # The publish job never runs for a pull request, so its script is tested here.
+      - name: Publish script, against stubs
+        run: deploy/ci/check-publish.sh
+      # Under the name that publish uses, so a pull request tests the same path.
       - name: Production image
-        run: deploy/ci/check-image.sh
+        run: deploy/ci/check-image.sh "ghcr.io/zttimmerman/shelf:sha-$GITHUB_SHA"
+      - name: The image is there to push, from this commit
+        run: |
+          got=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "ghcr.io/zttimmerman/shelf:sha-$GITHUB_SHA")
+          echo "revision: $got"
+          [[ $got == "$GITHUB_SHA" ]]
 
   # The one check to require: it passes only when every gate job succeeded.
   # A skipped, cancelled or failed job fails it (always() makes it run then).
@@ -228,23 +241,32 @@ jobs:
             exit 1
           fi
 
-  # After a merge, builds the image from the same commit again and pushes it for
-  # Unraid to pull. "edge" is a pre-release: no signature or SBOM until E05
-  # (INV-15). Only this job may write packages, and it runs no third-party code
-  # outside the pinned image build.
+  # After a merge, builds the image from the same commit, runs every image check
+  # on it and pushes that image for Unraid to pull. "edge" is a pre-release: no
+  # signature or SBOM until E05 (INV-15). Only this job may write packages. Its
+  # token goes to the last step, and to checkout, which cannot do without.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [gates]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
+    env:
+      IMAGE: ghcr.io/zttimmerman/shelf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build, check and push
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+          token: "" # by default it gets the job's token
+      - name: Build and check
+        run: deploy/ci/check-image.sh "$IMAGE:sha-$GITHUB_SHA"
+      - name: Push
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: deploy/ci/publish-image.sh ghcr.io/zttimmerman/shelf
+        run: deploy/ci/publish-image.sh "$IMAGE"

@@ -16,3 +16,7 @@
 - source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-sign-in-and-browse/tickets/story-shelf-runs-as-one-container-on-unraid-7-plan.md`
   summary: The epic (E01-REQ-37 and its done criteria) and story 1.7 (E01-REQ-37 and its Verification row) still say the image is at most 60 MB; the author raised the limit to 150 MB unpacked on 2026-12-25.
   evidence: The spine, the stand-in ADR and `deploy/ci/check-image.sh` use 150 MB. The build workflow never edits ticket files, so the tickets need the author's or the product owner's edit.
+
+- source_plan: `_bmad-output/initiative-shelf-v1/plan-a5-publish-what-was-tested.md`
+  summary: Running a workflow again on `main` replaces that commit's published `sha-<commit>` image with a new build.
+  evidence: The `publish` job builds again, and layer times give the image a new digest, while `docs/install.md` offers the `sha-` tag for staying on one version. It was so before A5. Settle it with signed releases in E05.
