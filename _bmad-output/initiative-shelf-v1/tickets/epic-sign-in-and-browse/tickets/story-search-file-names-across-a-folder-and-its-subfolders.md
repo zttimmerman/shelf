@@ -71,3 +71,4 @@ Verify: search for a known name and see it found in a nested subfolder; a symlin
 ## Notes
 
 - The author's step: run one search on the largest folder on the Unraid server and record the duration here.
+- On-server result, 2026-12-28 (E01-REQ-32): a search of the author's chosen folder, 111,231 entries by `find | wc -l`, took `duration_ms` 1097.573 in the request log, status 200. The limit is 2,000, so no note to the architect is due. Whether the server already held the folder in memory was not confirmed.
