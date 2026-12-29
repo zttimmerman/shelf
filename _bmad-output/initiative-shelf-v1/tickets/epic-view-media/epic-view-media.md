@@ -47,6 +47,7 @@ The author opens a photo or MP4 on their phone in the detailed view, seeks it wi
 - Decision: 2026-12-29 — the epic's risk is high, not medium: it is the first to serve file contents. High-risk stories get the thorough review, and filesystem tests run with `TMPDIR` on `/data` (E01 retrospective, process lessons).
 - Decision: 2026-12-29 — the [security review](../../plan-e02-security-review.md) runs before the requirements and story files are written. It can change stories 3 and 5.
 - Decision: 2026-12-29 — F13 (the files listener filters identity headers) and F19 (misleading file names, in the detailed view and the listing) go into story 1. The vendored-file checksum rule (A11) is already enforced by `TestVendoredFilesMatchPins`.
-- Decision: 2026-12-29 — text opens in a modal, for `.txt`, `.md`, `.rtf` and other common text types.
+- Decision: 2026-12-29 — text preview covers `.txt`, `.md`, `.rtf` and other common text types, all as plain source. Every file preview has its own address, which can open in a new tab. This replaces the modal agreed earlier the same day.
+- Decision: 2026-12-29 — text preview shows the first 1 MB, with a notice when the rest is cut off. It reads UTF-8, and UTF-16 when the file is marked as such.
 - Decision: 2026-12-29 — the author wants video thumbnails if possible, as a separate story if they are too much here. They need the E03 sandbox, so they are saved for E03. Until then a video shows a placeholder.
-- Open question: text preview's size cap, what happens above it, and encodings; whether `.md` and `.rtf` show as plain source or formatted; whether a text file also has its own detailed-view address.
+- Parked: formatted preview of `.md` and `.rtf`, and previews in a modal, for a later epic. Formatting turns file contents into HTML, so it needs its own security review.
