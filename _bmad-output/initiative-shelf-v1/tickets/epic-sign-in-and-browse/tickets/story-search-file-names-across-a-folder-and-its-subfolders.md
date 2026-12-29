@@ -72,3 +72,5 @@ Verify: search for a known name and see it found in a nested subfolder; a symlin
 
 - The author's step: run one search on the largest folder on the Unraid server and record the duration here.
 - On-server result, 2026-12-28 (E01-REQ-32): a search of the author's chosen folder, 111,231 entries by `find | wc -l`, took `duration_ms` 1097.573 in the request log, status 200. The limit is 2,000, so no note to the architect is due. Whether the server already held the folder in memory was not confirmed.
+- Correction, 2026-12-28 (E01-REQ-32): the first timing left out folders that Shelf's user (99:100) could not open, so it covered fewer than 111,231 entries. After the author made `games/retro` readable, a second search of `media` took `duration_ms` 1363.961, status 200, with 27 folders under `comics` still unreadable. A `find` over the same tree had just run, so the server probably held much of it in memory. Still under 2,000: pass.
+- On-server result, 2026-12-28 (E01-REQ-29): on the author's phone, a search in mixed case found files and folders in subfolders, the page fitted the width, and the notice about unreadable folders showed.
