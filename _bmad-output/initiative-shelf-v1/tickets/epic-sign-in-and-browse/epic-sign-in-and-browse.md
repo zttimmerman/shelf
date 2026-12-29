@@ -124,7 +124,7 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 - **E01-REQ-34 — Exit together:** IF `tailscaled` or Shelf exits, THEN the container shall exit.
 - **E01-REQ-35 — Serve mapping:** The install notes shall map Tailscale Serve HTTPS 443 to the app listener and 8443 to the files listener.
 - **E01-REQ-36 — No side door:** IF another container on the server's Docker networks connects to Shelf's listeners, THEN the connection shall fail.
-- **E01-REQ-37 — Image size:** The container image shall be 60 MB or smaller.
+- **E01-REQ-37 — Image size:** The container image shall be 150 MB or smaller, unpacked. (Amended by the author, 2026-12-25: the first limit, 60 MB, did not count Tailscale.)
 - **E01-REQ-38 — Idle memory:** WHILE nothing plays, Shelf shall use 100 MB of memory or less.
 - **E01-REQ-39 — Unraid template:** The Unraid template shall mount `/config` read-write and one `/data/{folder}` per named folder, read-only unless a rule grants modify.
 - **E01-REQ-40 — Development stack:** The docker-compose development stack shall start Shelf with the identity stand-in and sample folders.
@@ -158,7 +158,7 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 - The negative tests for S1, S4, S5, S7, T1, T2, T3, T5 (pins only), R2, I1, I3, I4, I5, D2, E1, E2 and E3 run on every build and pass.
 - The route-audit test, `forbidigo`, `depguard`, `govulncheck` and `gosec` gates pass in CI.
 - The five E01 ADRs (TOML parser, htmx pin, identity stand-in, Landlock, audit rotation) are accepted by the author.
-- The image meets the spine's limits: ≤ 60 MB, ≤ 100 MB idle memory, ≤ 2 s to listeners ready; an interim install time is recorded (OKR-2).
+- The image meets the spine's limits: ≤ 150 MB unpacked, ≤ 100 MB idle memory, ≤ 2 s to listeners ready; an interim install time is recorded (OKR-2).
 
 ## Boundaries
 

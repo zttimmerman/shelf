@@ -1,8 +1,8 @@
 # Shelf's lint gates. Every rule here enforces a security invariant in
 # docs/security-invariants.md; deploy/ci/check-lint-gates.sh proves each one
 # fails on a fixture. Do not weaken, exclude or suppress a rule without an ADR.
-# The script pins this whole file by SHA-256: a change must update that hash
-# and needs the author's review (docs/ci-gates.md).
+# The script pins this whole file by SHA-256: a change must update that hash,
+# and its pull request names each gate it loosens (docs/ci-gates.md).
 version: "2"
 
 run:

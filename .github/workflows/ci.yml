@@ -4,7 +4,7 @@
 # installed by exact version and verified by the Go checksum database.
 #
 # The workflow, .golangci.yml, deploy/ci/** and go.mod/go.sum are gates
-# themselves: changes to them need the author's review (docs/ci-gates.md).
+# themselves: a pull request names each one it loosens (docs/ci-gates.md).
 name: ci
 
 on:

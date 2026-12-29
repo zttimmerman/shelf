@@ -1,10 +1,10 @@
 ---
 title: "Shelf v1 — Architecture Spine"
 template: arch-spine
-version: 1.1.0
+version: 1.2.0
 status: final
 created: "2026-12-21"
-updated: "2026-12-25"
+updated: "2026-12-29"
 sources:
   - ../brief.md
   - ../prd-shelf-v1/prd-shelf-v1.md
@@ -30,7 +30,7 @@ sources:
 
 ## Context and inherited invariants
 
-This spine builds on the [initiative](../initiative-shelf-v1.md), its [PRD](../prd-shelf-v1/prd-shelf-v1.md) and [threat model](../threat-model.md), and inherits every rule in the [security invariants](../../../docs/security-invariants.md) (INV-01 to INV-16) unchanged. There is no parent enterprise architecture and no code yet.
+This spine builds on the [initiative](../initiative-shelf-v1.md), its [PRD](../prd-shelf-v1/prd-shelf-v1.md) and [threat model](../threat-model.md), and inherits every rule in the [security invariants](../../../docs/security-invariants.md) (INV-01 to INV-16) unchanged. There is no parent enterprise architecture. E01 is built; E02 to E05 are not.
 
 | OKR | Passable | Good | Decisions that serve it |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Swept from the PRD's saved notes and epic map. Only cross-epic signals are liste
 | One detailed view with a stable address, opened in a new tab, with back and swipe between files | E02, E03 | E02 owns the view; E03 plugs players into it |
 | Audit rail: sign-ins first, then downloads and changes | E01, E04 | INV-13; `audit` owns the format |
 | Thumbnails need the HEIC decoder for HEIC files | E02, E03 | E02 shows a placeholder until E03 lands |
-| Development stack needs a stand-in for Tailscale identity | E01, then all | Deferred to E01 below |
+| Development stack needs a stand-in for Tailscale identity | E01, then all | The stand-in [ADR](../decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md) |
 
 ## Design paradigm and boundaries
 
@@ -70,6 +70,9 @@ flowchart TD
   app --> vl
   app --> media
   files --> media
+  main --> reqlog
+  app --> reqlog
+  authz --> reqlog
   app --> audit
   files --> audit
   authz --> config
@@ -96,6 +99,7 @@ flowchart TD
 | `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
 | `media` | The wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |
+| `reqlog` | The request log, request IDs and generic error answers | INV-14 |
 | `state` | All of Shelf's own files, in `/config/state` and nowhere else under `/config`: the audit log (`audit/`), the wasm compile cache and the thumbnail cache. Never receives a request-derived path | INV-01 exception |
 
 - **Entity ownership:** the config owns accounts, groups, rules and folder names. Shelf holds sessions in memory (AD-5). Viewing links are signed and checked against the active sessions, so they need no storage of their own ([viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md)). Files belong to the filesystem, reached only through `fsroot`. `media` receives an open file handle, never a path.
@@ -178,7 +182,7 @@ Accepted by the author, 2026-12-22. The PRD, brief and threat model now say "sep
 | Tailscale's Go library inside Shelf | Links 37 modules, some importing `os/exec`, which strains INV-02 and INV-15 |
 | Tailscale Services for a second hostname | The device must be tagged and an admin must approve it |
 
-Checked: `tailscaled` runs unprivileged in a container up to the sign-in prompt. **Not checked:** signing in, certificates and two Serve ports on Unraid.
+Checked: `tailscaled` runs unprivileged in a container. Signing in, certificates and two Serve ports worked on the author's Unraid server on 2026-12-28 (story 1.7).
 
 ### AD-3 — Groups are defined in Shelf's config
 
@@ -305,13 +309,13 @@ erDiagram
 
 ## Contract index
 
-No contract files exist yet. Each owning epic's `arch-epic` writes its contract; later epics link to it rather than copy it.
+E01's three contracts are written. Each owning epic's `arch-epic` writes its contract; later epics link to it rather than copy it.
 
 | Contract | Status | Owning epic | Used by |
 |---|---|---|---|
-| Config file schema (accounts, groups, rules, folders, ports) | Planned | E01 | all |
-| Route registry and permission names | Planned | E01 | all |
-| Audit entry format | Planned | E01 | E04, E05 |
+| Config file schema (accounts, groups, rules, folders, ports) | [docs/config.md](../../../docs/config.md) | E01 | all |
+| Route registry and permission names | [docs/routes.md](../../../docs/routes.md) | E01 | all |
+| Audit entry format | [docs/audit.md](../../../docs/audit.md) | E01 | E04, E05 |
 | Viewing link format and lifetime | Rules set by the [viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md); format planned | E02 | E03, E04 |
 | Media playlist and segment routes | Planned | E03 | E02 (the player) |
 
@@ -330,11 +334,11 @@ No contract files exist yet. Each owning epic's `arch-epic` writes its contract;
 
 | Decision | Owner | Revisit when |
 |---|---|---|
-| Development stand-in for Tailscale identity, kept out of production builds | E01 | E01 design |
-| Landlock: required, or best-effort with a startup warning | E01 | E01 design, after testing on the author's Unraid kernel |
-| Search: walk on each request, or keep an index | E01 | If search over a large folder misses 2 s |
-| Audit log rotation and retention | E01 | E01 design |
-| Pinned htmx version (vendored, checked) | E01 | E01 design |
+| Development stand-in for Tailscale identity, kept out of production builds | E01 | Decided: [ADR](../decision-record-dev-identity-stand-in/decision-record-dev-identity-stand-in.md) |
+| Landlock: required, or best-effort with a startup warning | E01 | Decided, best-effort: [ADR](../decision-record-landlock/decision-record-landlock.md) |
+| Search: walk on each request, or keep an index | E01 | If search over a large folder misses 2 s. E01 walks: 1.4 s for about 111,000 entries |
+| Audit log rotation and retention | E01 | Decided: [ADR](../decision-record-audit-rotation/decision-record-audit-rotation.md) |
+| Pinned htmx version (vendored, checked) | E01 | Decided: [ADR](../decision-record-htmx-pin/decision-record-htmx-pin.md) |
 | Thumbnail cache location, size cap and eviction | E02 | E02 design |
 | Text preview size cap and encodings | E02 | E02 design |
 | Segment route shape and how jobs are keyed | E03 | E03 design |
@@ -342,7 +346,7 @@ No contract files exist yet. Each owning epic's `arch-epic` writes its contract;
 | Trash location and retention; upload size cap and temp naming (INV-12) | E04 | E04 design |
 | Memory cap per HEIC decode: 128 MB is expected to fit a 12 MP photo, but is unmeasured | E03 | E03 design; raise the cap or lower the slot count if it fails |
 | Session file store | Post-v1 | With OIDC login (AD-5) |
-| INV-15 ADRs for each direct dependency: wazero, go-ffmpreg and gen2brain/heic (E03); the TOML parser (E01) | E01, E03 | At the start of each epic |
+| INV-15 ADRs for each direct dependency: wazero, go-ffmpreg and gen2brain/heic (E03); the TOML parser (E01) | E01, E03 | TOML parser decided: [ADR](../decision-record-toml-parser/decision-record-toml-parser.md). The others at the start of E03 |
 
 ## Open questions
 
