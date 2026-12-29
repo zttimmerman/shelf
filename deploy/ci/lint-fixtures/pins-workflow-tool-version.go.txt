@@ -1,0 +1,3 @@
+// lint-gate: target=.github/workflows/scan.yml expect=pins-check match=GOVULNCHECK_VERSION is v1.0.0
+env:
+  GOVULNCHECK_VERSION: v1.0.0

@@ -1,0 +1,2 @@
+// lint-gate: target=deploy/Dockerfile expect=pins-check match=base image not pinned by digest
+FROM alpine:3.25.1

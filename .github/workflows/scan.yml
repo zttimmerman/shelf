@@ -1,0 +1,97 @@
+# The daily scan: known flaws in the programs that the production image holds
+# (INV-15, docs/ci-gates.md). It is not one of the gates in ci.yml, so a new flaw
+# in Tailscale does not block a merge that has nothing to do with it. Actions,
+# tools and the GO* settings are pinned as in ci.yml, and check-lint-gates.sh
+# compares them.
+name: scan
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/scan.yml
+      - deploy/ci/scan-image-inputs.sh
+      - deploy/ci/report-scan.sh
+      - deploy/ci/build-release.sh
+      - deploy/ci/pins.txt
+      - deploy/Dockerfile
+
+permissions:
+  contents: read
+
+# Two runs at once could each open an issue.
+concurrency:
+  group: scan-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CGO_ENABLED: "0"
+  GOOS: linux
+  GOARCH: amd64
+  GOWORK: "off"
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+  GOPROXY: https://proxy.golang.org
+  GOSUMDB: sum.golang.org
+  GONOSUMDB: ""
+  GOPRIVATE: ""
+  GONOPROXY: ""
+  GOINSECURE: ""
+  GO_VERSION: "1.27.5"
+  GOVULNCHECK_VERSION: v1.11.0
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.scan.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      # A change to the scripts comes by pull request, so they are tested there.
+      - name: The scan's scripts, against stubs
+        if: github.event_name == 'pull_request'
+        run: |
+          deploy/ci/scan-image-inputs.sh --self-test
+          deploy/ci/report-scan.sh --self-test
+      - name: Install govulncheck
+        run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+      - name: Scan Shelf, tailscale and tailscaled
+        id: scan
+        run: |
+          code=0
+          deploy/ci/scan-image-inputs.sh >"$RUNNER_TEMP/report" || code=$?
+          cat "$RUNNER_TEMP/report"
+          end=$(openssl rand -hex 16)
+          { echo "report<<$end"; cat "$RUNNER_TEMP/report"; echo "$end"; } >>"$GITHUB_OUTPUT"
+          exit "$code"
+
+  # Writes the issue. The only job that may, so it runs neither the scanner nor
+  # anything that was scanned, and gets the report as text. always(), because a
+  # scan that was cancelled or ran out of time is a failure too.
+  report:
+    if: always() && needs.scan.result != 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT: ${{ needs.scan.outputs.report }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: deploy/ci/report-scan.sh

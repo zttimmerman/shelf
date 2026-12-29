@@ -1,0 +1,3 @@
+// lint-gate: target=deploy/Dockerfile expect=pins-check match=COPY with --chmod=0755 is not allowed
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+COPY --chmod=0755 a /a

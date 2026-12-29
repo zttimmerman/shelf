@@ -1,0 +1,3 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=want one GO_VERSION, found 2
+  GO_VERSION: "1.27.5"
+      GO_VERSION: "1.27.5"

@@ -1,0 +1,4 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=not the pinned Go
+env:
+  GO_VERSION: "1.25.0"
+jobs:

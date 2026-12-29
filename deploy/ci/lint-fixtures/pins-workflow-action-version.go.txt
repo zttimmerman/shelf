@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/scan.yml expect=pins-check match=actions/checkout is 0000000000000000000000000000000000000000
+      - uses: actions/checkout@0000000000000000000000000000000000000000 # v1

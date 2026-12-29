@@ -6,6 +6,8 @@
 #   - the template and the sample config (E01-REQ-36, E01-REQ-39);
 #   - the image's size (E01-REQ-37), and that no stand-in is in its files, its
 #     config or its Shelf binary (E01-REQ-54, S5);
+#   - the Go that built Shelf is the one in pins.txt (INV-15): a base image's
+#     digest wins over its tag, so the tag alone proves nothing;
 #   - tailscaled and Shelf run without root or any capability (E01-REQ-33), and
 #     the first start logs a sign-in link (E01-REQ-35);
 #   - no connection reaches Shelf from another container, or on 127.0.0.1, where
@@ -395,6 +397,8 @@ if start; then
 	if docker cp "$name:/shelf" "$work/shelf"; then
 		"$repo/deploy/ci/check-release-exclusion.sh" "$work/shelf" 2>&1 | tee "$work/out" ||
 			fail "check-release-exclusion.sh fails on the image's Shelf binary:"$'\n'"$(grep '^FAIL' "$work/out")"
+		built=$(go version "$work/shelf" 2>&1)
+		want "the Go that built Shelf" "${built#"$work/shelf: "}" "go$(sed -n 's/^go //p' "$repo/deploy/ci/pins.txt")"
 	else
 		fail "cannot copy the Shelf binary out of the image"
 	fi

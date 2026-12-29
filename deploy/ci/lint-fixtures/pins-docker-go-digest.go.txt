@@ -1,0 +1,2 @@
+// lint-gate: target=deploy/dev/standin/Dockerfile expect=pins-check match=base image differs from the one in
+FROM golang:1.27.5-bookworm@sha256:0000000000000000000000000000000000000000000000000000000000000000

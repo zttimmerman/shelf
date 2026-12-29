@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=the version of a tool is not an exact vX.Y.Z
+  GOVULNCHECK_VERSION: latest

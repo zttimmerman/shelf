@@ -1,0 +1,2 @@
+// lint-gate: target=.github/workflows/ci.yml expect=pins-check match=want only 'run: go install
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
