@@ -3,6 +3,7 @@ package authz
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -75,6 +76,14 @@ func TestAuditReportsBadRoutes(t *testing.T) {
 				t.Error("Handler served a route that fails the audit")
 			}
 		})
+	}
+}
+
+// TestPublicPatterns writes the public allowlist out, so that a new public
+// pattern takes a change here too. INV-03 names the only routes that may join.
+func TestPublicPatterns(t *testing.T) {
+	if want := []string{"/healthz", "/static/{name}"}; !slices.Equal(publicPatterns, want) {
+		t.Errorf("public patterns %q, want %q", publicPatterns, want)
 	}
 }
 

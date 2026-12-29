@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +30,32 @@ func TestRouteAudit(t *testing.T) {
 	}
 	if len(g.Routes()) == 0 {
 		t.Error("the app registry is empty, so the audit checks nothing")
+	}
+}
+
+// TestPublicRoutes writes out every route that needs no sign-in (INV-03).
+func TestPublicRoutes(t *testing.T) {
+	var got []string
+	for _, r := range Routes(Options{Config: parse(t, "")}).Routes() {
+		if r.Access == authz.Public {
+			got = append(got, r.Method+" "+r.Pattern)
+		}
+	}
+	if want := []string{"GET /healthz", "GET /static/{name}"}; !slices.Equal(got, want) {
+		t.Errorf("public routes %q, want %q", got, want)
+	}
+}
+
+// TestReadOnlyReachesRegistry: read_only in the config leaves out change routes
+// on the app's own registry.
+func TestReadOnlyReachesRegistry(t *testing.T) {
+	for extra, want := range map[string]int{"read_only = true\n": 0, "read_only = false\n": 1, "": 1} {
+		g := Routes(Options{Config: parse(t, extra)})
+		before := len(g.Routes())
+		g.Add(authz.Route{Method: "POST", Pattern: "/test", Access: authz.Modify, Change: true, Handler: http.NotFoundHandler()})
+		if got := len(g.Routes()) - before; got != want {
+			t.Errorf("%q: %d change routes added, want %d", extra, got, want)
+		}
 	}
 }
 

@@ -61,6 +61,12 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
+      # The race detector needs cgo. Only this step and the stand-in's turn it
+      # on: the tests above run as the release is built.
+      - name: go test -race
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
       # Random paths and links against fsroot (T1, T2). go test already runs
       # the seeds.
       - name: Fuzz the path rules and fsroot
@@ -75,6 +81,11 @@ jobs:
       - name: Stand-in module, go test
         working-directory: deploy/dev/standin
         run: go test ./...
+      - name: Stand-in module, go test -race
+        working-directory: deploy/dev/standin
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
 
   lint:
     runs-on: ubuntu-latest
