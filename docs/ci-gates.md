@@ -6,7 +6,7 @@ After a merge to `main`, once `gates` has passed, the `publish` job builds the i
 
 | Job | What it runs |
 |---|---|
-| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, and 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder |
+| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, the same tests again with the race detector (`-race`, which needs cgo), and 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder |
 | `lint` | `golangci-lint config verify` and `golangci-lint run`, both with `-c .golangci.yml` |
 | `lint-gates` | `deploy/ci/check-lint-gates.sh` (below) |
 | `vuln` | `govulncheck ./...` |
@@ -14,7 +14,7 @@ After a merge to `main`, once `gates` has passed, the `publish` job builds the i
 | `dev-stack` | `deploy/ci/check-dev-stack.sh`: the [development stack](dev-stack.md) in Docker (below) |
 | `image` | `deploy/ci/check-init.sh`, then `deploy/ci/check-image.sh`: the production image in Docker (below) |
 
-`test`, `lint` and `vuln` also run in the development identity stand-in's own module, `deploy/dev/standin`: `go mod tidy -diff`, `go vet`, `go test`, `golangci-lint` with the same `.golangci.yml`, and `govulncheck`.
+`test`, `lint` and `vuln` also run in the development identity stand-in's own module, `deploy/dev/standin`: `go mod tidy -diff`, `go vet`, `go test` with and without `-race`, `golangci-lint` with the same `.golangci.yml`, and `govulncheck`.
 
 The workflow pins the Go environment: `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`, `GOPROXY=https://proxy.golang.org`, `GOSUMDB=sum.golang.org`, and `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY` and `GOINSECURE` empty.
 

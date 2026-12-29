@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -644,10 +645,85 @@ func TestFilesPortIsAlways404(t *testing.T) {
 	}
 }
 
+// TestServerLimits writes the limits out, so that loosening one takes a change
+// here too (threat D2).
 func TestServerLimits(t *testing.T) {
 	s := newServer(reqlog.New(io.Discard), "app", nil, http.NotFoundHandler())
-	if s.ReadHeaderTimeout <= 0 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 || s.MaxHeaderBytes <= 0 {
-		t.Errorf("a limit is not set: %+v", s)
+	for name, c := range map[string]struct{ got, want time.Duration }{
+		"read header": {s.ReadHeaderTimeout, 5 * time.Second},
+		"read":        {s.ReadTimeout, 30 * time.Second},
+		"write":       {s.WriteTimeout, 60 * time.Second},
+		"idle":        {s.IdleTimeout, 120 * time.Second},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s timeout %s, want %s", name, c.got, c.want)
+		}
+	}
+	if s.MaxHeaderBytes != 32*1024 {
+		t.Errorf("header limit %d bytes, want 32 KiB", s.MaxHeaderBytes)
+	}
+}
+
+// TestLargeHeaders wants both listeners to refuse headers over the limit.
+func TestLargeHeaders(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	for name, c := range map[string]struct {
+		addr net.Addr
+		fits int // the status when the headers are within the limit
+	}{"app": {r.app, 200}, "files": {r.files, 404}} {
+		// net/http allows 4 KiB more than the limit.
+		for size, want := range map[int]int{30 << 10: c.fits, 40 << 10: http.StatusRequestHeaderFieldsTooLarge} {
+			code, _, _ := raw(t, c.addr, "GET /healthz HTTP/1.1\r\nHost: x\r\nX-Large: "+strings.Repeat("a", size)+"\r\n\r\n")
+			if code != want {
+				t.Errorf("%s, %d header bytes: %d, want %d", name, size, code, want)
+			}
+		}
+	}
+}
+
+// TestServerErrorLog: net/http's own messages go to Shelf's log as JSON, and a
+// panic report is cut, because it holds the panic's value (INV-14).
+func TestServerErrorLog(t *testing.T) {
+	const secret = "s3cr3t-m4rker"
+	var log syncBuffer
+	for _, name := range []string{"app", "files"} {
+		s := newServer(reqlog.New(&log), name, nil, http.NotFoundHandler())
+		if s.ErrorLog == nil {
+			t.Fatalf("%s: net/http would log to stderr itself", name)
+		}
+		s.ErrorLog.Print("http: Accept error: " + name)
+		s.ErrorLog.Printf("http: panic serving 127.0.0.1:1: %s", secret)
+	}
+	var got []string
+	for _, l := range logLines(t, log.String()) {
+		got = append(got, fmt.Sprint(l["level"], " ", l["listener"], " ", l["error"]))
+	}
+	want := []string{
+		"WARN app http: Accept error: app", "WARN app http: panic outside a request handler",
+		"WARN files http: Accept error: files", "WARN files http: panic outside a request handler",
+	}
+	if !slices.Equal(got, want) || strings.Contains(log.String(), secret) {
+		t.Errorf("log lines %q, want %q", got, want)
+	}
+}
+
+// TestErrorPage: run gives the app listener its error page. The page holds the
+// request ID that is in the log.
+func TestErrorPage(t *testing.T) {
+	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
+	code, h, body := raw(t, r.app, "GET /none HTTP/1.1\r\nHost: x\r\n\r\n")
+	_ = r.stop() // the request line is written by now
+	var ids []string
+	for _, l := range logLines(t, r.log.String()) {
+		if l["msg"] == "request" && l["listener"] == "app" {
+			ids = append(ids, fmt.Sprint(l["request_id"]))
+		}
+	}
+	if len(ids) != 1 {
+		t.Fatalf("%d request lines, want 1: %s", len(ids), r.log)
+	}
+	if code != 404 || h.Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(body, "<html") || !strings.Contains(body, ids[0]) {
+		t.Errorf("want the 404 page with request ID %s: %d %v %s", ids[0], code, h, body)
 	}
 }
 
