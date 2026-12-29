@@ -63,9 +63,9 @@ func (a *auth) search(w http.ResponseWriter, r *http.Request, p string) {
 		data.Notices = append(data.Notices, fmt.Sprintf("Partial results: the search stopped after %.0f seconds.", searchTime.Seconds()))
 	}
 	if found.Unreadable > 0 {
-		a.log.Warn("search could not read some folders", "request_id", reqlog.ID(r.Context()),
+		a.log.Warn("search could not read some folders or links", "request_id", reqlog.ID(r.Context()),
 			"count", found.Unreadable, "error", found.Cause.Error())
-		data.Notices = append(data.Notices, "Some folders could not be read, so results may be missing.")
+		data.Notices = append(data.Notices, "Some folders or links could not be read, so results may be missing.")
 	}
 	a.page(w, r, assets.PageSearch, data)
 }

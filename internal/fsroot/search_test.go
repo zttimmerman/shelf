@@ -105,13 +105,13 @@ func TestSearchNotFound(t *testing.T) {
 
 func TestSearchLimit(t *testing.T) {
 	dir := t.TempDir()
-	for i := range 2 * searchBatch {
+	for i := range 2 * readBatch {
 		write(t, filepath.Join(mkdir(t, dir, "sub"), fmt.Sprint("deep-", i)), "")
 	}
 	write(t, filepath.Join(dir, "deep-no-more"), "")
 	r := open(t, dir)
-	const every = 2*searchBatch + 1
-	for limit, limited := range map[int]bool{1: true, 5: true, searchBatch + 7: true, every: true, every + 1: false} {
+	const every = 2*readBatch + 1
+	for limit, limited := range map[int]bool{1: true, 5: true, readBatch + 7: true, every: true, every + 1: false} {
 		seen := 0
 		f, err := r.Search(t.Context(), "media", ".", limit, func(n string) bool { seen++; return strings.HasPrefix(n, "deep") })
 		if err != nil || len(f.Matches) != min(limit, every) || f.Limited != limited {
@@ -130,7 +130,7 @@ func TestSearchLimit(t *testing.T) {
 // TestSearchCancel cancels in the middle of a directory, and between two.
 func TestSearchCancel(t *testing.T) {
 	dir := t.TempDir()
-	for i := range 3 * searchBatch {
+	for i := range 3 * readBatch {
 		write(t, filepath.Join(dir, fmt.Sprint("file-", i)), "")
 	}
 	for i := range 50 {
@@ -146,7 +146,7 @@ func TestSearchCancel(t *testing.T) {
 			}
 			return true
 		})
-		if err != context.Canceled || len(f.Matches) != seen || seen < at || seen >= at+searchBatch {
+		if err != context.Canceled || len(f.Matches) != seen || seen < at || seen >= at+readBatch {
 			t.Errorf("%s: %v, %d matches after %d names, canceled at %d", p, err, len(f.Matches), seen, at)
 		}
 		if p == "sub" && seen != at { // each directory holds one entry

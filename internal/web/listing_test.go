@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zttimmerman/shelf/internal/fsroot"
@@ -28,6 +30,21 @@ var mixed = []fsroot.Entry{
 	{Name: "C.txt", Kind: fsroot.File, Size: 3, ModTime: at(4)},
 	{Name: "pipe", Kind: fsroot.Other, ModTime: at(5)},
 	{Name: "beta", Kind: fsroot.Dir, ModTime: at(5)},
+}
+
+const (
+	listLimited    = "Partial listing: Shelf stopped at 10000 entries. The missing entries can belong anywhere in the list."
+	listTimedOut   = "Shelf stopped reading after 10 seconds, so entries may be missing from anywhere in the list."
+	listUnreadable = "Some entries could not be read, so their details are missing."
+)
+
+// notices are the notices on a page.
+func notices(body string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`<p class="notice">([^<]*)</p>`).FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	return out
 }
 
 var rowRe = regexp.MustCompile(`<tr><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td>([^<]*)</td><td>(?:<time datetime="([^"]*)">([^<]*)</time>)?</td></tr>`)
@@ -280,6 +297,93 @@ func TestListingFailure(t *testing.T) {
 	}
 	if !strings.Contains(e.log.String(), fmt.Sprintf(`"msg":"listing failed","request_id":%q,"error":"openat: permission denied"`, id)) || strings.Contains(e.log.String(), "secret-name") {
 		t.Errorf("want the cause under the request ID, and no path: %s", &e.log)
+	}
+}
+
+func TestListingNotices(t *testing.T) {
+	denied := errors.New("fstatat: permission denied")
+	for _, c := range []struct {
+		listing fsroot.Listing
+		want    []string
+	}{
+		{fsroot.Listing{}, nil},
+		{fsroot.Listing{Limited: true}, []string{listLimited}},
+		{fsroot.Listing{Unreadable: 3, Cause: denied}, []string{listUnreadable}},
+		{fsroot.Listing{Limited: true, Unreadable: 1, Cause: denied}, []string{listLimited, listUnreadable}},
+	} {
+		e := newEnv(t, "")
+		e.files.listing = c.listing
+		e.files.dirs = map[string][]fsroot.Entry{"media/secret-dir": {
+			{Name: "secret-name", Kind: fsroot.Unknown}, {Name: "z.txt", Kind: fsroot.File, Size: 1, ModTime: at(1)}, {Name: "sub", Kind: fsroot.Dir, ModTime: at(1)},
+		}}
+		rec := e.do(request{login: alice, path: "/browse/media/secret-dir"})
+		body := rec.Body.String()
+		got := rows(t, body)
+		if rec.Code != 200 || !slices.Equal(notices(body), c.want) || strings.Contains(body, "permission") {
+			t.Errorf("%+v: %d, notices %q", c.listing, rec.Code, notices(body))
+		}
+		// Not a folder as far as Shelf knows, so it has no link and comes after them.
+		if len(got) != 3 || !slices.Equal(got[1], []string{"", "secret-name", "unknown", "", "", ""}) {
+			t.Errorf("rows %q", got)
+		}
+		if e.files.limit != 10_000 {
+			t.Errorf("limit %d, want 10,000", e.files.limit)
+		}
+		// One line for the faults, with no path and no name (INV-14).
+		line := fmt.Sprintf(`"level":"WARN","msg":"listing could not read some entries","request_id":%q,"count":%d,"error":"fstatat: permission denied"`, e.lastID(t), c.listing.Unreadable)
+		if n := strings.Count(e.log.String(), "WARN"); (n == 1) != (c.listing.Unreadable > 0) || n > 1 || (n == 1) != strings.Contains(e.log.String(), line) {
+			t.Errorf("log: %s", &e.log)
+		}
+		if strings.Contains(e.log.String(), "secret") {
+			t.Errorf("a path or a name is in the log: %s", &e.log)
+		}
+	}
+}
+
+// TestListingTimeLimit: on a fake clock, a listing that would never end stops
+// after exactly 10 s, with what it read. It never says that the folder is empty.
+func TestListingTimeLimit(t *testing.T) {
+	for _, read := range [][]fsroot.Entry{mixed, nil} {
+		synctest.Test(t, func(t *testing.T) {
+			e := newEnv(t, "")
+			e.files.dirs = map[string][]fsroot.Entry{"media/.": read}
+			e.files.during = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+			begin := time.Now()
+			rec := e.do(request{login: alice, path: "/browse/media"})
+			if d := time.Since(begin); d != 10*time.Second {
+				t.Errorf("stopped after %s", d)
+			}
+			body := rec.Body.String()
+			if rec.Code != 200 || len(rows(t, body)) != len(read) || !slices.Equal(notices(body), []string{listTimedOut}) || strings.Contains(body, "This folder is empty") {
+				t.Errorf("%d %s", rec.Code, body)
+			}
+			if strings.Contains(e.log.String(), "listing canceled") {
+				t.Errorf("logged as a cancel: %s", &e.log)
+			}
+		})
+	}
+}
+
+func TestListingCanceled(t *testing.T) {
+	e := newEnv(t, "")
+	cookie := e.signIn(t, alice)
+	e.log.Reset()
+	ctx, leave := context.WithCancel(t.Context())
+	e.files.dirs = map[string][]fsroot.Entry{"media/secret-dir": mixed}
+	e.files.listing = fsroot.Listing{Unreadable: 1, Cause: errors.New("fstatat: permission denied")}
+	e.files.during = func(ctx context.Context) error {
+		leave()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	rec := e.do(request{login: alice, cookie: cookie, path: "/browse/media/secret-dir", ctx: ctx})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", rec.Code)
+	}
+	line := fmt.Sprintf(`"level":"INFO","msg":"listing canceled","request_id":%q}`, e.lastID(t))
+	// That line and the request's own.
+	if log := e.log.String(); !strings.Contains(log, line) || strings.Count(log, "\n") != 2 || strings.Contains(log, "secret") {
+		t.Errorf("want one line about the cancel, with no path: %s", log)
 	}
 }
 

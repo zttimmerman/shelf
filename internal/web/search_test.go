@@ -158,7 +158,7 @@ func TestSearchQueryIsText(t *testing.T) {
 func TestSearchNotices(t *testing.T) {
 	const (
 		limited    = "Partial results: the search stopped at 500 results."
-		unreadable = "Some folders could not be read, so results may be missing."
+		unreadable = "Some folders or links could not be read, so results may be missing."
 	)
 	for _, c := range []struct {
 		found fsroot.Found
@@ -174,15 +174,12 @@ func TestSearchNotices(t *testing.T) {
 		e.files.found = c.found
 		rec := e.do(request{login: alice, path: "/search/media?q=secret-n"})
 		body := rec.Body.String()
-		var got []string
-		for _, m := range regexp.MustCompile(`<p class="notice">([^<]*)</p>`).FindAllStringSubmatch(body, -1) {
-			got = append(got, m[1])
-		}
+		got := notices(body)
 		if rec.Code != 200 || !slices.Equal(got, c.want) || len(results(t, body)) != 1 || strings.Contains(body, "permission") {
 			t.Errorf("%+v: %d, notices %q", c.found, rec.Code, got)
 		}
 		// One line for the faults, with no path and no query (INV-14).
-		line := fmt.Sprintf(`"level":"WARN","msg":"search could not read some folders","request_id":%q,"count":%d,"error":"openat: permission denied"`, e.lastID(t), c.found.Unreadable)
+		line := fmt.Sprintf(`"level":"WARN","msg":"search could not read some folders or links","request_id":%q,"count":%d,"error":"openat: permission denied"`, e.lastID(t), c.found.Unreadable)
 		if n := strings.Count(e.log.String(), "WARN"); (n == 1) != (c.found.Unreadable > 0) || n > 1 || (n == 1) != strings.Contains(e.log.String(), line) {
 			t.Errorf("log: %s", &e.log)
 		}

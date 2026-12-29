@@ -7,11 +7,14 @@
 package fsroot
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -101,12 +104,14 @@ func (r *Roots) Close() error {
 type Kind string
 
 // The kinds. A link that leads to something inside the folder has its target's
-// kind; Link is one that does not, or that os.Root refuses.
+// kind; Link is one that does not, that os.Root refuses, or whose target cannot
+// be read.
 const (
-	Dir   Kind = "folder"
-	File  Kind = "file"
-	Link  Kind = "link"
-	Other Kind = "other" // a socket, a FIFO or a device
+	Dir     Kind = "folder"
+	File    Kind = "file"
+	Link    Kind = "link"
+	Other   Kind = "other"   // a socket, a FIFO or a device
+	Unknown Kind = "unknown" // it cannot be read, so only its name is known
 )
 
 // Entry is one entry of a directory.
@@ -114,18 +119,42 @@ type Entry struct {
 	Name    string // as on disk: it may be invalid UTF-8 or hold a backslash
 	Kind    Kind
 	Size    int64     // of a file, or 0
-	ModTime time.Time // zero for a Link
+	ModTime time.Time // zero for a Link or an Unknown
 }
 
-// List returns the entries of one directory in the named folder, in no
-// particular order. p is a ValidPath. Any error but ErrNotFound is a fault on
-// the server.
-func (r *Roots) List(name, p string) ([]Entry, error) {
+// Listing is what List read of a directory.
+type Listing struct {
+	Entries []Entry // in no particular order
+	Limited bool    // the directory holds more than the limit
+
+	// Unreadable counts the Unknown entries, and the links whose target could
+	// not be read. Cause is the first one's error, or nil.
+	Unreadable int
+	Cause      error
+}
+
+func (l *Listing) unreadable(err error) {
+	l.Unreadable++
+	if l.Cause == nil {
+		l.Cause = err
+	}
+}
+
+// readBatch is how many entries List and Search read before they look at their
+// context again.
+const readBatch = 128
+
+// List reads one directory in the named folder. p is a ValidPath. It stops at
+// limit entries, which must be at least 1. An entry that cannot be read does
+// not end the listing. If ctx ends first, List returns what it has read with
+// ctx's error. Any other error is about p itself, and is ErrNotFound or a fault
+// on the server.
+func (r *Roots) List(ctx context.Context, name, p string, limit int) (Listing, error) {
 	root, err := r.at(name, p)
 	if err != nil {
-		return nil, err
+		return Listing{}, err
 	}
-	return list(root, p)
+	return list(ctx, root, p, limit)
 }
 
 // at returns the named folder's root, or ErrNotFound if there is none or p is
@@ -141,36 +170,77 @@ func (r *Roots) at(name, p string) (*os.Root, error) {
 	return nil, ErrNotFound
 }
 
-func list(root *os.Root, p string) ([]Entry, error) {
+func list(ctx context.Context, root *os.Root, p string, limit int) (Listing, error) {
 	d, err := root.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
-		return nil, listError(err)
+		return Listing{}, listError(err)
 	}
 	defer func() { _ = d.Close() }() // it was only read
-	// A directory opened through a root stats its entries relative to its own
-	// descriptor, so nothing swapped in at its path meanwhile is read.
-	read, err := d.ReadDir(-1)
-	if err != nil {
-		return nil, listError(err)
-	}
-	out := make([]Entry, 0, len(read))
-	for _, e := range read {
-		info, err := e.Info()
-		if err != nil {
-			return nil, listError(err)
+	var l Listing
+	for {
+		if err := ctx.Err(); err != nil {
+			return l, err
 		}
-		if info.Mode().Type() == fs.ModeSymlink {
-			// Through the folder's root, which allows a link to elsewhere in
-			// the folder and refuses one that leaves it.
-			info, err = root.Stat(path.Join(p, e.Name()))
-			if err != nil {
-				out = append(out, Entry{Name: e.Name(), Kind: Link})
-				continue
+		// A directory opened through a root stats its entries relative to its
+		// own descriptor, so nothing swapped in at its path meanwhile is read.
+		// It leaves out an entry that is gone by then. One entry past the limit
+		// tells whether there are more.
+		read, err := d.ReadDir(min(readBatch, limit+1-len(l.Entries)))
+		for _, e := range read {
+			if len(l.Entries) == limit {
+				l.Limited = true
+				return l, nil
 			}
+			info, err := e.Info()
+			if err != nil {
+				return Listing{}, listError(err)
+			}
+			if info.Mode().Type() == fs.ModeSymlink {
+				if err := ctx.Err(); err != nil { // a batch of slow targets adds up
+					return l, err
+				}
+				// Through the folder's root, which allows a link to elsewhere in
+				// the folder and refuses one that leaves it.
+				info, err = root.Stat(path.Join(p, e.Name()))
+				if err != nil {
+					if err := listError(err); err != ErrNotFound {
+						l.unreadable(err)
+					}
+					l.Entries = append(l.Entries, Entry{Name: e.Name(), Kind: Link})
+					continue
+				}
+			}
+			l.Entries = append(l.Entries, entry(e.Name(), info))
 		}
-		out = append(out, entry(e.Name(), info))
+		if errors.Is(err, io.EOF) {
+			return l, nil
+		}
+		if name, ok := failedEntry(d, err); ok {
+			if len(l.Entries) == limit {
+				l.Limited = true
+				return l, nil
+			}
+			l.unreadable(cause(err))
+			l.Entries = append(l.Entries, Entry{Name: name, Kind: Unknown})
+			continue
+		}
+		if err != nil {
+			return Listing{}, listError(err)
+		}
 	}
-	return out, nil
+}
+
+// failedEntry returns the name of the entry of d that ReadDir could not stat,
+// if that is what err is about. ReadDir has then returned the entries before
+// it, and the next call goes on after it. Package os does not document this:
+// TestUnreadableEntry fails if it changes.
+func failedEntry(d *os.File, err error) (string, bool) {
+	pe, ok := errors.AsType[*fs.PathError](err)
+	if !ok || pe.Op != "fstatat" {
+		return "", false
+	}
+	name, ok := strings.CutPrefix(pe.Path, d.Name()+"/")
+	return name, ok && name != "" && !strings.Contains(name, "/")
 }
 
 func entry(name string, info fs.FileInfo) Entry {

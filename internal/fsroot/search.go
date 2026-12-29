@@ -10,15 +10,11 @@ import (
 	"syscall"
 )
 
-// searchBatch is how many entries a search reads before it looks at its
-// context again.
-const searchBatch = 128
-
 // Match is an entry that a search found.
 type Match struct {
 	Dir  string // the directory it is in, inside the folder; "." is the top
 	Name string // as on disk: it may be invalid UTF-8 or hold a backslash
-	Kind Kind   // never Link
+	Kind Kind   // never Link or Unknown
 }
 
 // Found is what a search found.
@@ -27,7 +23,8 @@ type Found struct {
 	Limited bool    // the search stopped at its limit, so there may be more
 
 	// Unreadable counts the directories that could not be read, or not to the
-	// end. Cause is the first one's error, or nil.
+	// end, and the links that match but whose target could not be read. Cause is
+	// the first one's error, or nil.
 	Unreadable int
 	Cause      error
 }
@@ -39,7 +36,8 @@ type Found struct {
 //
 // It goes breadth first, so what is near the start is found first. It never
 // goes down through a link. A link that matches is found with its target's
-// kind, or not at all if List would call it a Link.
+// kind, or not at all if List would call it a Link. If its target cannot be
+// read, it is counted in Unreadable.
 func (r *Roots) Search(ctx context.Context, name, p string, limit int, match func(name string) bool) (Found, error) {
 	root, err := r.at(name, p)
 	if err != nil {
@@ -58,13 +56,17 @@ func (r *Roots) Search(ctx context.Context, name, p string, limit int, match fun
 			return Found{}, err
 		case errors.Is(err, ErrNotFound): // it went away, or a link out took its place
 		default:
-			s.found.Unreadable++
-			if s.found.Cause == nil {
-				s.found.Cause = err
-			}
+			s.found.unreadable(err)
 		}
 	}
 	return s.found, nil
+}
+
+func (f *Found) unreadable(err error) {
+	f.Unreadable++
+	if f.Cause == nil {
+		f.Cause = err
+	}
 }
 
 type search struct {
@@ -86,7 +88,7 @@ func (s *search) read(ctx context.Context, dir string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entries, err := d.ReadDir(searchBatch)
+		entries, err := d.ReadDir(readBatch)
 		for _, e := range entries {
 			if e.IsDir() { // false for a link to one
 				s.queue = append(s.queue, path.Join(dir, e.Name()))
@@ -99,6 +101,9 @@ func (s *search) read(ctx context.Context, dir string) error {
 				// Through the folder's root, which refuses a link that leaves it.
 				info, err := s.root.Stat(path.Join(dir, e.Name()))
 				if err != nil {
+					if err := listError(err); err != ErrNotFound {
+						s.found.unreadable(err)
+					}
 					continue
 				}
 				mode = info.Mode()

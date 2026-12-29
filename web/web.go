@@ -162,6 +162,7 @@ type FolderData struct {
 	Path    string // the directory's, inside the folder; empty at its top
 	Up      string // the parent directory's page; empty at the top
 	Search  SearchForm
+	Notices []string // why the entries or their details may not be all there is
 	Columns []Column
 	Entries []Entry
 }
