@@ -172,6 +172,41 @@ func TestBrowseManyFiles(t *testing.T) {
 	}
 }
 
+// TestBrowseNamesOnly: a folder that Shelf can read but not enter shows its
+// names, and the page and the search say that something is missing.
+func TestBrowseNamesOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	base := t.TempDir()
+	closed := filepath.Join(base, "media", "closed")
+	do(t,
+		os.Mkdir(filepath.Join(base, "private"), 0o700),
+		os.MkdirAll(filepath.Join(closed, "sub"), 0o700),
+		os.WriteFile(filepath.Join(closed, "a.jpg"), []byte("x"), 0o600),
+		os.Symlink("closed/a.jpg", filepath.Join(base, "media", "to-photo")),
+		os.Chmod(closed, 0o444), // #nosec G302 -- a directory, closed on purpose
+	)
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) // #nosec G302 -- a directory, so the test can clean up
+	open := browser(t, base)
+	for path, want := range map[string][]string{
+		"/browse/media/closed": {
+			`<tr><td>a.jpg</td><td>unknown</td><td></td><td></td></tr>`,
+			`<tr><td>sub</td><td>unknown</td><td></td><td></td></tr>`,
+			"Some entries could not be read",
+		},
+		"/browse/media":          {`<tr><td>to-photo</td><td>link</td><td></td><td></td></tr>`, "Some entries could not be read"},
+		"/search/media?q=to-pho": {"No names found", "Some folders or links could not be read"},
+	} {
+		code, body := open("alice", path)
+		for _, w := range want {
+			if code != 200 || !strings.Contains(body, w) {
+				t.Errorf("%s: %d, no %s in\n%s", path, code, w, body)
+			}
+		}
+	}
+}
+
 // TestSearchRealFolders: a search finds what is in the folder, at any depth,
 // and nothing else (threats T1, T2, I1, I5).
 func TestSearchRealFolders(t *testing.T) {

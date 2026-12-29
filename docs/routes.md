@@ -72,11 +72,20 @@ A listing reads one directory, through `internal/fsroot`, on each request. It sh
 
 Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary file names on Linux. `fsroot` is asked for them, and they answer 404 unless a directory has exactly that name.
 
+**Limits (threat D2).** A listing stops at 10,000 entries or after 10 seconds. The page then shows what was read, and says which limit stopped it: at 10,000 entries some are missing, and after 10 seconds some may be. The disk gives the entries in its own order and only those that were read are sorted, so what is missing can belong anywhere in the list. Shelf does not check the time while it reads a batch of 128 entries, only before each batch and before it follows each link, and it cannot interrupt a disk read that hangs. Either can take a listing past the 10 seconds.
+
+**Entries that cannot be read.** One bad entry does not fail the listing. An entry whose details Shelf cannot read is listed by name as `unknown`, with no size, time or link. In a directory that Shelf may read but not enter (mode 0444), that is every entry. A link inside the folder whose target cannot be read stays a `link`. The page says that some entries could not be read, but not why. An entry that goes away during the listing is left out.
+
 **Links.** Shelf follows a symbolic link that stays inside its named folder, and shows its target's type, size and time. It never follows one that leads out, dangles or has an absolute target, not even an absolute target inside the folder: these are listed as `link`, with nothing about the target, and opening one gives 404.
 
 **Names with no address.** A name that is not valid UTF-8, or that holds a backslash, is listed without a link.
 
 **Errors.** A bad path, a missing directory, a file, a link that leads out and a folder the account may not see all get the same 404 (threats I1, I5). A directory the server cannot read, because of its permissions or a disk error, gets 500. The log then holds the cause under the request ID, without the path.
+
+**In the log.** These lines have the same request ID as the `request` line, and never a path or a name:
+
+- `listing canceled` (INFO): the browser went away, so the reading stopped. The request's status is then 503, which nobody received.
+- `listing could not read some entries` (WARN): how many, and the first cause. It counts the `unknown` entries and the links inside the folder whose target could not be read, but not the links that lead out or dangle. A link that passes through an unreadable folder before it leads out does count, because Shelf cannot tell where it leads.
 
 ## Search
 
@@ -88,14 +97,14 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 
 **Reading.** Every search walks the directories through `internal/fsroot`; there is no index. It reads them level by level, so what is near the start is found first. A search has the same access check, path rules and errors as a [listing](#listings).
 
-**Links.** The walk never goes down through a symbolic link, so a loop cannot extend it. A link whose own name matches is a result only if it leads to something inside the named folder. Unlike a listing, a search does not show the others. The directory it starts from may be reached through a link, as in a listing.
+**Links.** The walk never goes down through a symbolic link, so a loop cannot extend it. A link whose own name matches is a result only if it leads to something inside the named folder. Unlike a listing, a search does not show the others. If its target cannot be read, the page says that something could not be read. The directory it starts from may be reached through a link, as in a listing.
 
 **Limits (threat D2).** A search stops at 500 results or after 10 seconds. The page then shows what was found, and says that the results are partial. Shelf cannot interrupt a disk read that hangs, so one can take a search past the 10 seconds.
 
 **In the log.** The `request` line gives a search's time, in `duration_ms`. These lines have the same request ID, and never the query or a path:
 
 - `search canceled` (INFO): the browser went away, so the walk stopped. The request's status is then 503, which nobody received.
-- `search could not read some folders` (WARN): how many, and the first cause. The page says so too, and shows the other results. If it is the starting directory that cannot be read, the answer is 500, as for a listing.
+- `search could not read some folders or links` (WARN): how many, and the first cause. A link counts if its name matches and its target could not be read, but not if it leads out or dangles, with the same exception as in a listing. The page says so too, and shows the other results. If it is the starting directory that cannot be read, the answer is 500, as for a listing.
 
 ## Routes
 

@@ -300,8 +300,8 @@ func TestLandlockEnforced(t *testing.T) {
 		}
 	}
 
-	list, err := e.roots.List("view", ".")
-	if err != nil || !slices.ContainsFunc(list, func(e Entry) bool { return e.Name == "f" && e.Size == 1 }) {
+	list, err := e.roots.List(t.Context(), "view", ".", 100)
+	if err != nil || !slices.ContainsFunc(list.Entries, func(e Entry) bool { return e.Name == "f" && e.Size == 1 }) {
 		t.Errorf("a folder can no longer be listed: %v, %v", list, err)
 	}
 }

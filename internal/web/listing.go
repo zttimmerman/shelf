@@ -18,9 +18,15 @@ import (
 // Lister reads named folders: one directory, or a search of everything below
 // one. *fsroot.Roots is the real one.
 type Lister interface {
-	List(folder, path string) ([]fsroot.Entry, error)
+	List(ctx context.Context, folder, path string, limit int) (fsroot.Listing, error)
 	Search(ctx context.Context, folder, path string, limit int, match func(name string) bool) (fsroot.Found, error)
 }
+
+// The limits of one listing.
+const (
+	listLimit = 10_000
+	listTime  = 10 * time.Second
+)
 
 // The sort keys, as in the address.
 const (

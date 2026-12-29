@@ -333,7 +333,7 @@ func TestRestrictsBeforeListening(t *testing.T) {
 	calls := 0
 	err := run(t.Context(), reqlog.New(&log), load, at, func(r *fsroot.Roots) error {
 		calls++
-		if _, err := r.List("media", "."); err != nil {
+		if _, err := r.List(t.Context(), "media", ".", 1); err != nil {
 			t.Errorf("the folder is not open yet: %v", err)
 		}
 		if !dirExists(t, filepath.Join(state, "audit")) {

@@ -26,6 +26,7 @@ var samples = map[string][]any{
 	PageFolder: {FolderData{Name: "media"}, FolderData{
 		Name: evil, Path: evil, Up: "/browse/" + evil,
 		Search:  SearchForm{Action: "javascript:alert(1)", Query: evil},
+		Notices: []string{evil},
 		Columns: []Column{{Name: evil, Path: "javascript:alert(1)", Sorted: evil}, {Name: evil}},
 		Entries: []Entry{
 			{Name: evil, Path: "/browse/" + evil, Kind: evil, Size: evil, Time: evil, TimeText: evil},

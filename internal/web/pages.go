@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/zttimmerman/shelf/internal/fsroot"
@@ -42,18 +44,42 @@ func below(page dirPage) http.Handler {
 	})
 }
 
-// list lists a directory.
+// list lists a directory. Past a limit it shows what was read.
 func (a *auth) list(w http.ResponseWriter, r *http.Request, p string) {
 	folder := r.PathValue("folder")
-	entries, err := a.folders.List(folder, p)
+	ctx, cancel := context.WithTimeout(r.Context(), listTime)
+	defer cancel()
+	listing, err := a.folders.List(ctx, folder, p, listLimit)
+	timedOut := errors.Is(err, context.DeadlineExceeded)
 	switch {
+	case errors.Is(err, context.Canceled): // by the request's own context: the client left
+		a.log.Info("listing canceled", "request_id", reqlog.ID(r.Context()))
+		// As for a search: nobody reads this answer.
+		reqlog.Error(w, r, http.StatusServiceUnavailable)
+		return
 	case errors.Is(err, fsroot.ErrNotFound):
 		reqlog.Error(w, r, http.StatusNotFound)
-	case err != nil:
+		return
+	case err != nil && !timedOut:
 		a.fail(w, r, "listing failed", err)
-	default:
-		a.page(w, r, assets.PageFolder, folderData(folder, p, orderOf(r), entries))
+		return
 	}
+
+	data := folderData(folder, p, orderOf(r), listing.Entries)
+	// What was read came in the disk's order, so what is missing is not simply
+	// the end of the sorted list. After a timeout, nothing may be missing.
+	if listing.Limited {
+		data.Notices = append(data.Notices, fmt.Sprintf("Partial listing: Shelf stopped at %d entries. The missing entries can belong anywhere in the list.", listLimit))
+	}
+	if timedOut {
+		data.Notices = append(data.Notices, fmt.Sprintf("Shelf stopped reading after %.0f seconds, so entries may be missing from anywhere in the list.", listTime.Seconds()))
+	}
+	if listing.Unreadable > 0 {
+		a.log.Warn("listing could not read some entries", "request_id", reqlog.ID(r.Context()),
+			"count", listing.Unreadable, "error", listing.Cause.Error())
+		data.Notices = append(data.Notices, "Some entries could not be read, so their details are missing.")
+	}
+	a.page(w, r, assets.PageFolder, data)
 }
 
 func (a *auth) page(w http.ResponseWriter, r *http.Request, name string, data any) {

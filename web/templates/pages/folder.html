@@ -3,7 +3,8 @@
 <p><a href="/">Home</a></p>
 <h1>{{.Name}}{{with .Path}}/{{.}}{{end}}</h1>
 {{with .Up}}<p><a class="up" href="{{.}}">Up</a></p>
-{{end}}{{template "search-form" .Search}}<table class="listing">
+{{end}}{{template "search-form" .Search}}{{range .Notices}}<p class="notice">{{.}}</p>
+{{end}}<table class="listing">
 <thead><tr>
 {{range .Columns}}<th scope="col"{{with .Sorted}} aria-sort="{{.}}"{{end}}>{{if .Path}}<a href="{{.Path}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th>
 {{end}}</tr></thead>
@@ -11,5 +12,5 @@
 {{range .Entries}}<tr><td>{{if .Path}}<a href="{{.Path}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td>{{.Kind}}</td><td>{{.Size}}</td><td>{{if .Time}}<time datetime="{{.Time}}">{{.TimeText}}</time>{{end}}</td></tr>
 {{end}}</tbody>
 </table>
-{{if not .Entries}}<p>This folder is empty.</p>
+{{if not (or .Entries .Notices)}}<p>This folder is empty.</p>
 {{end}}</main>{{end}}

@@ -95,11 +95,13 @@ type fakeLister struct {
 	err   error
 	calls []string
 
-	// A search finds what is in found that matches. during is called first, if
-	// set, and can end the search with an error.
-	found  fsroot.Found
-	during func(context.Context) error
-	limit  int // the last search's
+	// A listing has the entries in dirs, and the rest from listing. A search
+	// finds what is in found that matches. during is called first, if set, and
+	// can end either with an error.
+	listing fsroot.Listing
+	found   fsroot.Found
+	during  func(context.Context) error
+	limit   int // the last call's
 }
 
 func (f *fakeLister) Search(ctx context.Context, folder, path string, limit int, match func(string) bool) (fsroot.Found, error) {
@@ -121,16 +123,22 @@ func (f *fakeLister) Search(ctx context.Context, folder, path string, limit int,
 	return out, f.err
 }
 
-func (f *fakeLister) List(folder, path string) ([]fsroot.Entry, error) {
+func (f *fakeLister) List(ctx context.Context, folder, path string, limit int) (fsroot.Listing, error) {
+	f.limit = limit
 	f.calls = append(f.calls, folder+"/"+path)
 	list, ok := f.dirs[folder+"/"+path]
 	switch {
 	case f.err != nil:
-		return nil, f.err
+		return fsroot.Listing{}, f.err
 	case !ok && path != ".": // every top is there
-		return nil, fsroot.ErrNotFound
+		return fsroot.Listing{}, fsroot.ErrNotFound
 	}
-	return slices.Clone(list), nil
+	out := f.listing
+	out.Entries = slices.Clone(list)
+	if f.during != nil {
+		return out, f.during(ctx)
+	}
+	return out, nil
 }
 
 func newEnv(t *testing.T, extra string, routes ...authz.Route) *env {
