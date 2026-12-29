@@ -3,6 +3,9 @@ package config
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/zttimmerman/shelf/internal/identity"
 )
 
 const good = `
@@ -111,9 +116,13 @@ func TestParseRefuses(t *testing.T) {
 		{"empty trusted proxies", with(t, `["127.0.0.1"]`, `[]`), "trusted_proxies", 0},
 		{"proxy not loopback", with(t, `"127.0.0.1"`, `"10.0.0.5"`), "trusted_proxies", 0},
 		{"second proxy not loopback", with(t, `"127.0.0.1"`, `"127.0.0.1", "10.0.0.5"`), "trusted_proxies", 0},
-		{"proxy by name", with(t, `"127.0.0.1"`, `"localhost"`), "trusted_proxies", 0},
-		{"proxy range", with(t, `"127.0.0.1"`, `"127.0.0.0/8"`), "trusted_proxies", 0},
-		{"proxy unspecified", with(t, `"127.0.0.1"`, `"0.0.0.0"`), "trusted_proxies", 0},
+		{"proxy by name", with(t, `"127.0.0.1"`, `"127.0.0.1", "localhost"`), "trusted_proxies", 0},
+		{"proxy range", with(t, `"127.0.0.1"`, `"127.0.0.1", "127.0.0.0/8"`), "trusted_proxies", 0},
+		{"proxy only IPv6 loopback", with(t, `"127.0.0.1"`, `"::1"`), "trusted_proxies", 0},
+		{"proxy only another loopback", with(t, `"127.0.0.1"`, `"127.0.0.2"`), "trusted_proxies", 0},
+		{"proxies without Serve's address", with(t, `"127.0.0.1"`, `"127.0.0.2", "::1"`), "trusted_proxies", 0},
+		{"proxies, one not loopback, without Serve's address", with(t, `"127.0.0.1"`, `"::1", "10.0.0.5"`), "trusted_proxies", 0},
+		{"proxy unspecified", with(t, `"127.0.0.1"`, `"127.0.0.1", "0.0.0.0"`), "trusted_proxies", 0},
 
 		{"no files port", with(t, top, ""), "files_port", 0},
 		{"files port zero", with(t, top, "files_port = 0\n"), "files_port", 0},
@@ -155,13 +164,116 @@ func TestParseRefuses(t *testing.T) {
 	}
 }
 
-func TestParseAcceptsLoopbackProxies(t *testing.T) {
-	c, err := Parse(strings.NewReader(with(t, `"127.0.0.1"`, `"::1", "127.0.0.1", "::ffff:127.0.0.1"`)))
-	if err != nil {
-		t.Fatal(err)
+// TestProxyMessages: an entry that is not loopback is named by its position,
+// and a list that only lacks Serve's address says what to add, not what is there
+// (INV-14).
+func TestProxyMessages(t *testing.T) {
+	for _, c := range []struct{ list, want, refused string }{
+		{`"10.0.0.5"`, "entry 1 ", "10.0.0.5"},
+		{`"::1", "10.0.0.5"`, "entry 2 ", "10.0.0.5"},
+		{`"::1"`, "127.0.0.1", "::1"},
+		{`"127.0.0.2"`, "127.0.0.1", "127.0.0.2"},
+	} {
+		_, err := Parse(strings.NewReader(with(t, `"127.0.0.1"`, c.list)))
+		if err == nil {
+			t.Errorf("%s: accepted", c.list)
+			continue
+		}
+		ps := problems(t, err)
+		if len(ps) != 1 || !strings.Contains(ps[0].Message, c.want) || strings.Contains(ps[0].Message, c.refused) {
+			t.Errorf("%s: problems %q, want one with %q and without %q", c.list, ps, c.want, c.refused)
+		}
 	}
-	if len(c.TrustedProxies) != 3 || c.TrustedProxies[2].String() != "127.0.0.1" {
-		t.Errorf("trusted proxies = %v", c.TrustedProxies)
+}
+
+func TestParseAcceptsLoopbackProxies(t *testing.T) {
+	for list, want := range map[string]string{
+		`"127.0.0.1"`:                            "[127.0.0.1]",
+		`"::ffff:127.0.0.1"`:                     "[127.0.0.1]",
+		`"127.0.0.2", "::ffff:127.0.0.1"`:        "[127.0.0.2 127.0.0.1]",
+		`"::1", "127.0.0.1", "::ffff:127.0.0.1"`: "[::1 127.0.0.1 127.0.0.1]",
+	} {
+		c, err := Parse(strings.NewReader(with(t, `"127.0.0.1"`, list)))
+		if err != nil {
+			t.Errorf("%s: %v", list, err)
+		} else if got := fmt.Sprint(c.TrustedProxies); got != want {
+			t.Errorf("%s: trusted proxies = %s, want %s", list, got, want)
+		}
+	}
+}
+
+// sentBySignIn is the login that internal/identity reads when Serve signs login
+// in, with Serve's encoder (encTailscaleHeaderValue).
+func sentBySignIn(login string) (string, bool) {
+	r := &http.Request{Header: http.Header{}}
+	r.Header.Set("Tailscale-User-Login", mime.QEncoding.Encode("utf-8", login))
+	return identity.Login(r)
+}
+
+// TestParseAcceptsServedLogins: whatever Serve sends and identity accepts can
+// be written in the config, and is kept as written.
+func TestParseAcceptsServedLogins(t *testing.T) {
+	long := strings.Repeat("ë", 40) + "@example.com"
+	for login, want := range map[string]string{
+		"alice@example.com":    "alice@example.com",
+		"alice@github":         "alice@github",
+		"a_b=c?@x":             "a_b=c?@x",
+		"a=?utf-8?q?b?=@x":     "a=?utf-8?q?b?=@x",
+		"Alice Smith@x":        "Alice Smith@x",
+		"zoë@example.com":      "=?utf-8?q?zo=C3=AB@example.com?=",
+		"zoë smith_=?@x":       "=?utf-8?q?zo=C3=AB_smith=5F=3D=3F@x?=",
+		"\u65e5\u672c@example": "=?utf-8?q?=E6=97=A5=E6=9C=AC@example?=",
+		long:                   mime.QEncoding.Encode("utf-8", long),
+	} {
+		sent, ok := sentBySignIn(login)
+		if !ok || sent != want {
+			t.Errorf("%q: identity reads %q, %v; want %q", login, sent, ok, want)
+		}
+		c, err := Parse(strings.NewReader(with(t, "alice@example.com", want)))
+		if err != nil {
+			t.Errorf("%q: %v", want, err)
+		} else if got := c.Groups["admins"][0]; got != want {
+			t.Errorf("%q: kept as %q", want, got)
+		}
+	}
+	if !strings.Contains(mime.QEncoding.Encode("utf-8", long), "?= =?") {
+		t.Error("the long login is not in several words")
+	}
+}
+
+// TestParseRefusesUnservedLogins: each would start and then match nobody.
+func TestParseRefusesUnservedLogins(t *testing.T) {
+	for name, login := range map[string]string{
+		"not ASCII":                "zoë@example.com",
+		"not ASCII after encoded":  "=?utf-8?q?zo=C3=AB?=ë",
+		"upper-case charset":       "=?UTF-8?q?zo=C3=AB@example.com?=",
+		"other charset":            "=?iso-8859-1?q?zo=EB@example.com?=",
+		"unknown charset":          "=?koi8-r?q?zo=EB@example.com?=",
+		"upper-case encoding":      "=?utf-8?Q?zo=C3=AB@example.com?=",
+		"base64":                   "=?utf-8?b?em/Dqw==?=",
+		"lower-case hex":           "=?utf-8?q?zo=c3=ab@example.com?=",
+		"no end":                   "=?utf-8?q?zo=C3=AB@example.com",
+		"only the start":           "=?",
+		"not UTF-8":                "=?utf-8?q?zo=FF@example.com?=",
+		"plain ASCII inside":       "=?utf-8?q?alice@example.com?=",
+		"nothing inside":           "=?utf-8?q??=",
+		"text after it":            "=?utf-8?q?zo=C3=AB?=@example.com",
+		"encodes what needs none":  "=?utf-8?q?zo=C3=AB=40example.com?=",
+		"split where Serve is not": "=?utf-8?q?zo=C3=AB?= =?utf-8?q?@example.com?=",
+	} {
+		// Second in its group, so that the position shows.
+		_, err := Parse(strings.NewReader(with(t, `"alice@example.com"`, `"alice@example.com", "`+login+`"`)))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		ps := problems(t, err)
+		if len(ps) != 1 || ps[0].Key != "groups" || !strings.Contains(ps[0].Message, "login 2 ") || !strings.Contains(ps[0].Message, `plain ASCII login as it is, and any other one exactly as the audit log shows it in "sub"`) {
+			t.Errorf("%s: problems %q, want one for login 2 that says how to write it", name, ps)
+		}
+		if len(login) > 2 && strings.Contains(err.Error(), login) { // INV-14
+			t.Errorf("%s: the error quotes the login: %v", name, err)
+		}
 	}
 }
 
@@ -185,6 +297,7 @@ func TestProblemsNeverQuoteTheFile(t *testing.T) {
 		"unknown key":  base + "read_onyl = \"" + marker + "\"\n# " + marker,
 		"syntax":       base + "auth_mode = \"" + marker,
 		"bare value":   base + "auth_mode = " + marker,
+		"login":        base + "[groups]\nadmins = [\"" + marker + "\u00eb\", \"=?utf-8?q?" + marker + "?=\"]",
 		"type":         base + "files_port = \"" + marker + "\"",
 		"other case":   base + "Read_Only = true",
 		"every values": base + "auth_mode = \"" + marker + "\"\ntrusted_proxies = [\"" + marker + "\"]\nfiles_port = 1\n[groups]\n\" " + marker + "\" = [\" " + marker + "\"]\n[[folder]]\nname = \"/" + marker + "\"\npath = \"" + marker + "\"\n[[rules]]\ngroup = \"" + marker + "\"\nfolder = \"" + marker + "\"\naccess = \"" + marker + "\"\n",
@@ -298,8 +411,11 @@ func TestLoadMode(t *testing.T) {
 }
 
 func TestLoadOwner(t *testing.T) {
+	notAsRoot(t)
 	p := writeConfig(t, 0o644)
-	for uid, want := range map[int]int{os.Geteuid(): 1, os.Geteuid() + 1: 0} {
+	// One for the file, and one for its directory, which this process may
+	// write as whatever uid Load is told.
+	for uid, want := range map[int]int{os.Geteuid(): 2, os.Geteuid() + 1: 1, 0: 1} {
 		cfg, warnings, err := Load(p, uid)
 		if err != nil || cfg == nil {
 			t.Fatalf("uid %d: refused: %v", uid, err)
@@ -311,11 +427,203 @@ func TestLoadOwner(t *testing.T) {
 }
 
 func TestOwnerWarningFix(t *testing.T) {
-	for uid, want := range map[int64]string{99: "chown root /c.toml", 0: "run Shelf as a user other than root"} {
-		w := ownerWarnings("/c.toml", uid, uid)
-		if len(w) != 1 || !strings.Contains(w[0].Message, want) || (uid == 0 && strings.Contains(w[0].Message, "chown")) {
-			t.Errorf("uid %d: warnings %q, want one with the fix %q", uid, w, want)
+	const notRoot = "run Shelf as a user other than root"
+	for _, c := range []struct {
+		owner, uid int64
+		want       string
+	}{{99, 99, "chown root /c.toml"}, {0, 0, notRoot}, {99, 0, notRoot}} {
+		w := ownerWarnings("/c.toml", c.owner, c.uid)
+		if len(w) != 1 || !strings.Contains(w[0].Message, c.want) || (c.uid == 0 && strings.Contains(w[0].Message, "chown")) {
+			t.Errorf("owner %d, uid %d: warnings %q, want one with the fix %q", c.owner, c.uid, w, c.want)
 		}
+	}
+}
+
+// notAsRoot skips a test that needs the kernel to refuse it something.
+func notAsRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root may write every directory")
+	}
+}
+
+// chmodDir sets a directory's mode until the test ends.
+func chmodDir(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, mode|0o700) }) // so that TempDir can remove it
+}
+
+// TestDirWarnings covers what the directory's owner and mode allow (threat E2).
+// Told another uid than its own, dirWarnings sees a directory of somebody
+// else's. The kernel still answers for this process, the owner, so the mode's
+// owner bits play the part of whatever lets Shelf write: group, others or ACL.
+func TestDirWarnings(t *testing.T) {
+	notAsRoot(t)
+	own := int64(os.Geteuid())
+	for _, c := range []struct {
+		name string
+		mode os.FileMode
+		uid  int64
+		want int
+	}{
+		{"own directory", 0o755, own, 1},
+		{"own directory, not writable", 0o555, own, 1},
+		{"own directory, sticky", 0o755 | os.ModeSticky, own, 1},
+		{"another's, writable", 0o755, own + 1, 1},
+		{"another's, not writable", 0o555, own + 1, 0},
+		{"another's, writable and sticky", 0o777 | os.ModeSticky, own + 1, 0},
+		{"root", 0o755, 0, 0}, // ownerWarnings says it
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := writeConfig(t, 0o644)
+			dir := filepath.Dir(p)
+			chmodDir(t, dir, c.mode)
+			w := dirWarnings(p, c.uid)
+			if len(w) != c.want {
+				t.Fatalf("warnings %q, want %d", w, c.want)
+			}
+			if fix := "as root, run: chown root " + dir + " && chmod 0755 " + dir; c.want == 1 && !strings.HasSuffix(w[0].Message, fix) {
+				t.Errorf("warning %q lacks the fix %q", w[0].Message, fix)
+			}
+		})
+	}
+}
+
+// TestLoadWarnsOfReplaceableFile: the install layout loads with no warning, and
+// a directory that Shelf can write earns one.
+func TestLoadWarnsOfReplaceableFile(t *testing.T) {
+	notAsRoot(t)
+	p := writeConfig(t, 0o644)
+	for mode, want := range map[os.FileMode]int{0o555: 0, 0o755: 1} {
+		chmodDir(t, filepath.Dir(p), mode)
+		cfg, w, err := Load(p, os.Geteuid()+1)
+		if err != nil || cfg == nil || len(w) != want {
+			t.Errorf("mode %o: %v, warnings %q; want %d", mode, err, w, want)
+		}
+	}
+}
+
+// TestDirWarningsRelativePath: the fix must not say "chown root .".
+func TestDirWarningsRelativePath(t *testing.T) {
+	notAsRoot(t)
+	t.Chdir(filepath.Dir(writeConfig(t, 0o644)))
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := dirWarnings("shelf.toml", int64(os.Geteuid()))
+	if len(w) != 1 || !strings.HasSuffix(w[0].Message, "chown root "+dir+" && chmod 0755 "+dir) {
+		t.Errorf("warnings %q, want one with the fix for %s", w, dir)
+	}
+}
+
+func TestDirWarningsFollowLink(t *testing.T) {
+	notAsRoot(t)
+	other := int64(os.Geteuid() + 1)
+	target := writeConfig(t, 0o644)
+	linkDir, targetDir := t.TempDir(), filepath.Dir(target)
+	link := filepath.Join(linkDir, "shelf.toml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	// The temp directory may itself be reached through a link.
+	realDir, err := filepath.EvalSymlinks(targetDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name             string
+		linkMode, target os.FileMode
+		want             []string
+	}{
+		{"neither", 0o555, 0o555, nil},
+		{"target's", 0o555, 0o755, []string{realDir}},
+		{"link's", 0o755, 0o555, []string{linkDir}},
+		{"both", 0o755, 0o755, []string{linkDir, realDir}},
+	} {
+		chmodDir(t, linkDir, c.linkMode)
+		chmodDir(t, targetDir, c.target)
+		w := dirWarnings(link, other)
+		if len(w) != len(c.want) {
+			t.Errorf("%s: warnings %q, want %d", c.name, w, len(c.want))
+			continue
+		}
+		for i, dir := range c.want {
+			if !strings.Contains(w[i].Message, " "+dir+",") {
+				t.Errorf("%s: warning %q does not name %s", c.name, w[i].Message, dir)
+			}
+		}
+	}
+
+	// A link beside its target, or a directory reached by a link, is one
+	// directory and one warning.
+	beside := filepath.Join(targetDir, "beside.toml")
+	if err := os.Symlink("shelf.toml", beside); err != nil {
+		t.Fatal(err)
+	}
+	dirLink := filepath.Join(t.TempDir(), "config")
+	if err := os.Symlink(targetDir, dirLink); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{beside, filepath.Join(dirLink, "shelf.toml")} {
+		if w := dirWarnings(p, other); len(w) != 1 {
+			t.Errorf("%s: warnings %q, want 1", p, w)
+		}
+	}
+}
+
+// fakeInfo is a file with a chosen owner, which a test cannot make without root.
+type fakeInfo struct {
+	os.FileInfo
+	uid  uint32
+	mode os.FileMode
+}
+
+func (f fakeInfo) Mode() os.FileMode { return f.mode }
+func (f fakeInfo) Sys() any          { return &syscall.Stat_t{Uid: f.uid} }
+
+// TestReplaceFix covers owners that a test cannot set up on disk.
+func TestReplaceFix(t *testing.T) {
+	const (
+		root, shelf = 0, 99
+		link        = os.ModeSymlink | 0o777
+		fixDir      = "chown root /d && chmod 0755 /d"
+	)
+	broken := errors.New("broken")
+	for _, c := range []struct {
+		name       string
+		dir, entry fakeInfo
+		writable   bool
+		err        error
+		want       string
+	}{
+		{"install layout", fakeInfo{uid: root, mode: 0o755}, fakeInfo{uid: root, mode: 0o644}, false, nil, ""},
+		{"Shelf's directory", fakeInfo{uid: shelf, mode: 0o555}, fakeInfo{uid: root, mode: 0o644}, false, nil, fixDir},
+		{"Shelf's directory, sticky", fakeInfo{uid: shelf, mode: 0o755 | os.ModeSticky}, fakeInfo{uid: root, mode: 0o644}, true, nil, fixDir},
+		{"group, others or ACL", fakeInfo{uid: root, mode: 0o775}, fakeInfo{uid: root, mode: 0o644}, true, nil, fixDir},
+		{"sticky", fakeInfo{uid: root, mode: 0o777 | os.ModeSticky}, fakeInfo{uid: root, mode: 0o644}, true, nil, ""},
+		{"sticky, Shelf's link", fakeInfo{uid: root, mode: 0o777 | os.ModeSticky}, fakeInfo{uid: shelf, mode: link}, true, nil, "chown -h root /d/f"},
+		{"sticky and not writable, Shelf's link", fakeInfo{uid: root, mode: 0o755 | os.ModeSticky}, fakeInfo{uid: shelf, mode: link}, false, nil, ""},
+		{"sticky, Shelf's file: ownerWarnings says it", fakeInfo{uid: root, mode: 0o777 | os.ModeSticky}, fakeInfo{uid: shelf, mode: 0o644}, true, nil, ""},
+		{"access fails", fakeInfo{uid: root, mode: 0o755}, fakeInfo{uid: root, mode: 0o644}, false, broken, ""},
+	} {
+		got, err := replaceFix("/d/f", c.dir, c.entry, shelf, func(string) (bool, error) { return c.writable, c.err })
+		if got != c.want || !errors.Is(err, c.err) {
+			t.Errorf("%s: got %q, %v; want %q, %v", c.name, got, err, c.want, c.err)
+		}
+	}
+}
+
+func TestDirWarningsCannotCheck(t *testing.T) {
+	w := dirWarnings(filepath.Join(t.TempDir(), "none", "shelf.toml"), 99)
+	if len(w) != 1 || !strings.Contains(w[0].Message, "cannot check") {
+		t.Errorf("warnings %q, want one that says it cannot check", w)
+	}
+	if w, err := canWriteDir(filepath.Join(t.TempDir(), "none")); w || err == nil {
+		t.Errorf("canWriteDir of a missing directory = %v, %v; want an error", w, err)
 	}
 }
 
@@ -358,6 +666,17 @@ func TestDocumentedSample(t *testing.T) {
 		if c.FilesPort != 8443 {
 			t.Errorf("block %d: files_port %s, want 8443", i+1, strconv.Itoa(c.FilesPort))
 		}
+	}
+}
+
+// TestUnraidSample parses the config that docs/install.md has the operator copy.
+func TestUnraidSample(t *testing.T) {
+	data, err := os.ReadFile("../../deploy/unraid/shelf.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(bytes.NewReader(data)); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -10,7 +10,8 @@
 #     the first start logs a sign-in link (E01-REQ-35);
 #   - no connection reaches Shelf from another container, or on 127.0.0.1, where
 #     tailscaled forwards tailnet connections (E01-REQ-36, S1);
-#   - Shelf's user cannot change shelf.toml, and /config holds only its three
+#   - Shelf's user cannot change shelf.toml, Shelf logs no config warning about
+#     it, and /config holds only its three
 #     entries after a restart (E01-REQ-55, E2);
 #   - Shelf's memory (E01-REQ-38);
 #   - the container ends when either process does, on a refused config, and
@@ -240,6 +241,7 @@ check_running() {
 	if [[ $out == *'404 Not Found'* ]]; then ok "as Serve would connect, the files listener: 404"; else fail "the files listener: want 404, got: $out"; fi
 	want_audit "after one sign-in" 1
 	if out=$(logs | grep -F '"level":"ERROR"'); then fail "Shelf logged an error: $out"; else ok "Shelf logs no error"; fi
+	if out=$(logs | grep -F '"msg":"config warning"'); then fail "Shelf warns about a /config made as the install notes say: $out"; else ok "Shelf logs no config warning"; fi
 
 	sleep 10
 	# The most it has used so far, so at least what it uses idle.

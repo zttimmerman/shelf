@@ -64,13 +64,13 @@ Keys are lower case, exactly as written here. Any other key, or the same key in 
 |---|---|---|
 | `host` | yes | The name browsers use, such as the Tailscale name. A lower-case DNS name: no scheme, port, path or IP address |
 | `auth_mode` | yes | `"tailscale"`, the only mode in v1 |
-| `trusted_proxies` | yes | The addresses Tailscale Serve connects from. At least one; loopback IP addresses only (`127.0.0.1`, `::1`), no names or ranges |
+| `trusted_proxies` | yes | The addresses Shelf accepts a login from. Must include `127.0.0.1`, the only one Tailscale Serve connects from. Other loopback IP addresses are accepted beside it, but no names or ranges. List only `127.0.0.1`: another address gains nothing, and widens who can name a login |
 | `files_port` | yes | The public port of the files origin. There is no default; use 8443 unless it is taken |
 | `app_port` | no, 443 | The public port of the app origin. Must differ from `files_port` |
 | `app_listen_port` | no, 8080 | The port Shelf's app listener opens on `127.0.0.2`. In the container leave it at 8080, where the init points Serve |
 | `files_listen_port` | no, 8443 | The port Shelf's files listener opens on `127.0.0.2`. Must differ from `app_listen_port`. In the container leave it at 8443 |
 | `read_only` | no, `false` | `true` removes every route that changes files, whatever the rules allow |
-| `[groups]` | no | Group name to a list of Tailscale logins. Names and logins may not be empty, or have control characters or spaces around them |
+| `[groups]` | no | Group name to a list of Tailscale logins. Names and logins may not be empty, or have control characters or spaces around them. A login that is not plain ASCII must be in its [encoded form](#logins) |
 | `[[folder]]` | no | `name`: unique, and used in web addresses: not empty, `.` or `..`, with no `/`, `\`, control characters or spaces around it. `path`: an absolute path to a directory that exists, with no trailing slash, `.`, `..` or double slash. It may not contain, be or sit inside the config file's directory (so not `/` or `/config`). Shelf checks the path as written, then the directory it opened, so a link to that directory is refused too. If the config file is itself a link, the same goes for the directory its target is in. Folders may nest, but see [below](#nested-folders) |
 | `[[rules]]` | no | `group` and `folder`: names defined above. `access`: `"view"` or `"modify"` |
 
@@ -80,7 +80,9 @@ An account's access is the union of the rules for its groups. No rule means no a
 
 Shelf logs a `config warning` at start for each inner folder that some account can view or modify through the outer one against the inner folder's own rules, and then starts. It says nothing if the rules agree, or about modify access while `read_only` is on. It counts folders in the order of the file, from 1. No warning is not proof: Shelf notices folders that are nested on one filesystem, also when each is its own mount, but not two views of one disk (on Unraid, `/mnt/cache` or `/mnt/diskN` against `/mnt/user`), nor a mount deeper inside a folder that shows another one.
 
-**Logins match exactly**, including case. Write each one as Tailscale Serve sends it. Serve encodes a login that is not plain ASCII (RFC 2047): `zoë@example.com` arrives as `=?utf-8?q?zo=C3=AB@example.com?=`, and that is what the config must hold. After a refused sign-in, the [audit entry](audit.md) shows the login as it arrived, in `sub`.
+<a id="logins"></a>**Logins match exactly**, including case. Write each one as Tailscale Serve sends it. Serve encodes a login that is not plain ASCII (RFC 2047): `zoë@example.com` arrives as `=?utf-8?q?zo=C3=AB@example.com?=`, and that is what the config must hold. Shelf refuses to start on a login that is not plain ASCII, or that starts with `=?` and is not encoded exactly as Serve does it. The `ERROR` line gives the login's place in its group, counted from 1, and not the login.
+
+To get the encoded form, start Shelf without that login and sign in with it. Shelf refuses it, and the [audit entry](audit.md) shows the login as it arrived, in `sub`. Copy that into the config and restart Shelf.
 
 Ports are whole numbers from 1 to 65535. The public ports are the ones browsers see, on Tailscale Serve. The listen ports are the ones Serve forwards to.
 
@@ -94,7 +96,10 @@ Shelf listens on `127.0.0.2`, while `trusted_proxies` holds `127.0.0.1`. Both ar
 ## The file itself
 
 - It must be a regular file that its group and others cannot write. If they can, Shelf refuses to start and logs the `chmod` to run.
-- It should belong to a user other than the one Shelf runs as, for example root with mode 0644. If Shelf's own user owns it, Shelf logs one warning and starts. Shelf should not run as root.
+- It should belong to a user other than the one Shelf runs as, for example root with mode 0644. If Shelf's own user owns it, Shelf logs one `config warning` and starts.
+- Its directory should also belong to another user and be writable by nobody else, for example root with mode 0755. Whoever can write a directory can put another file in place of one in it, whatever that file's own owner and mode. If Shelf's own user owns the directory, or can write it as its group, as others or through an ACL, Shelf logs a `config warning` with the commands to run, and starts. A sticky directory such as `/tmp` is fine if neither it nor the file in it belongs to Shelf's user. If the config file is a link, the same goes for the directory its target is in. Shelf does not check the directories above these, nor, if the link leads to another link, the directories of the links in between.
+- If the directory holds other things that Shelf's user must write, move the config file to a directory of its own instead of running those commands. Move `state/` with it: Shelf looks for it [next to the config file](#the-state-directory).
+- Shelf should not run as root: neither check means anything then. It logs one `config warning` saying so, and starts.
 - It holds no secrets in v1.
 
 ## The state directory

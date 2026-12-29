@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/netip"
 	"os"
 	"path"
@@ -20,12 +21,17 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 // AuthTailscale is the only auth mode in v1.
 const AuthTailscale = "tailscale"
+
+// serveAddr is the only address Tailscale Serve connects from, whatever
+// loopback address it connects to.
+const serveAddr = "127.0.0.1"
 
 // Defaults for the optional keys.
 const (
@@ -50,7 +56,7 @@ const (
 type Config struct {
 	Host            string // the name browsers use, with no scheme or port
 	AuthMode        string
-	TrustedProxies  []netip.Addr // loopback addresses only (INV-10)
+	TrustedProxies  []netip.Addr // loopback addresses only (INV-10), 127.0.0.1 among them
 	AppPort         int          // public port of the app origin
 	FilesPort       int          // public port of the files origin
 	AppListenPort   int          // loopback port of the app listener
@@ -158,19 +164,110 @@ func Load(path string, euid int) (*Config, []Problem, error) {
 	if p := exposed(path, cfg.Folders); len(p) > 0 {
 		return nil, nil, refuse(p...)
 	}
-	return cfg, ownerWarnings(path, int64(st.Uid), int64(euid)), nil
+	warnings := ownerWarnings(path, int64(st.Uid), int64(euid))
+	return cfg, append(warnings, dirWarnings(path, int64(euid))...), nil
 }
 
-// ownerWarnings warns when Shelf's own user owns the config file.
+// ownerWarnings warns when Shelf's own user owns the config file, or is root,
+// whom no owner or mode stops.
 func ownerWarnings(path string, owner, euid int64) []Problem {
+	if euid == 0 {
+		return []Problem{{Message: "Shelf runs as root, so a bug in Shelf could rewrite its access rules; run Shelf as a user other than root"}}
+	}
 	if owner != euid {
 		return nil
 	}
-	fix := "as root, run: chown root " + path + " && chmod 0644 " + path
+	return []Problem{{Message: "the config file is owned by the user Shelf runs as, so a bug in Shelf could rewrite its access rules; as root, run: chown root " + path + " && chmod 0644 " + path}}
+}
+
+// dirWarnings warns when Shelf's own user can put another file in the config
+// file's place, which needs no right to the file itself (threat E2). If the
+// config file is a link, its target's directory counts too. For root,
+// ownerWarnings has said it all.
+func dirWarnings(configPath string, euid int64) []Problem {
 	if euid == 0 {
-		fix = "run Shelf as a user other than root"
+		return nil
 	}
-	return []Problem{{Message: "the config file is owned by the user Shelf runs as, so a bug in Shelf could rewrite its access rules; " + fix}}
+	var out []Problem
+	cannot := func(err error) []Problem {
+		return append(out, Problem{Message: "cannot check whether the user Shelf runs as can replace the config file: " + reason(err)})
+	}
+	target, err := filepath.EvalSymlinks(configPath)
+	if err != nil {
+		return cannot(err)
+	}
+	var first os.FileInfo
+	for _, p := range []string{configPath, target} {
+		entryPath, err := filepath.Abs(p)
+		if err != nil {
+			return cannot(err)
+		}
+		dir, err := os.Stat(filepath.Dir(entryPath))
+		if err != nil {
+			return cannot(err)
+		}
+		if first != nil && os.SameFile(first, dir) {
+			break
+		}
+		first = dir
+		entry, err := os.Lstat(entryPath)
+		if err != nil {
+			return cannot(err)
+		}
+		fix, err := replaceFix(entryPath, dir, entry, euid, canWriteDir)
+		if err != nil {
+			return cannot(err)
+		}
+		if fix != "" {
+			out = append(out, Problem{Message: "the user Shelf runs as can replace files in " + filepath.Dir(entryPath) + ", so a bug in Shelf could put other access rules in place of the config file; as root, run: " + fix})
+		}
+	}
+	return out
+}
+
+// replaceFix returns the commands that stop the user euid from replacing the
+// entry at entryPath through its directory, or "" if that user cannot do it, or
+// if ownerWarnings gives the fix. writable reports whether Shelf may make and
+// remove entries in a directory.
+func replaceFix(entryPath string, dir, entry os.FileInfo, euid int64, writable func(string) (bool, error)) (string, error) {
+	dirStat, ok1 := dir.Sys().(*syscall.Stat_t)
+	entryStat, ok2 := entry.Sys().(*syscall.Stat_t)
+	if !ok1 || !ok2 {
+		return "", errors.ErrUnsupported
+	}
+	dirPath := filepath.Dir(entryPath)
+	fixDir := "chown root " + dirPath + " && chmod 0755 " + dirPath // 0755 also ends what an ACL gives
+	if int64(dirStat.Uid) == euid {
+		return fixDir, nil // whatever its mode: an owner can change that
+	}
+	sticky := dir.Mode()&os.ModeSticky != 0
+	if sticky && int64(entryStat.Uid) != euid {
+		return "", nil // only the owner of either may replace the entry
+	}
+	if w, err := writable(dirPath); err != nil || !w {
+		return "", err
+	}
+	if !sticky {
+		return fixDir, nil
+	}
+	// A shared directory such as /tmp: the entry's owner is what is wrong.
+	if entry.Mode()&os.ModeSymlink == 0 {
+		return "", nil // the config file itself, so ownerWarnings names it
+	}
+	return "chown -h root " + entryPath, nil
+}
+
+// canWriteDir asks the kernel, because the mode does not show an ACL.
+func canWriteDir(dir string) (bool, error) {
+	const writeAndSearch = 0x2 | 0x1 // W_OK|X_OK, which package syscall lacks
+	err := syscall.Access(dir, writeAndSearch)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
+		return false, nil
+	}
+	return false, &os.PathError{Op: "access", Path: dir, Err: err}
 }
 
 // exposed returns a problem for each folder that holds, is or sits inside the
@@ -367,15 +464,22 @@ func validate(f *file) (*Config, error) {
 		bad("auth_mode", "must be %q", AuthTailscale)
 	}
 	if len(f.TrustedProxies) == 0 {
-		bad("trusted_proxies", "required: list at least one loopback address")
+		bad("trusted_proxies", "required: list "+serveAddr+", the address Tailscale Serve connects from")
 	}
+	refused := false
 	for i, s := range f.TrustedProxies {
 		a, err := netip.ParseAddr(s)
 		if err != nil || a.Zone() != "" || !a.Unmap().IsLoopback() {
 			bad("trusted_proxies", "entry %d is not a loopback IP address", i+1)
+			refused = true
 			continue
 		}
 		c.TrustedProxies = append(c.TrustedProxies, a.Unmap())
+	}
+	// Without it Shelf would start and refuse everyone. An entry refused above
+	// may be the one meant for it, so that is not a second problem.
+	if len(f.TrustedProxies) > 0 && !refused && !slices.Contains(c.TrustedProxies, netip.MustParseAddr(serveAddr)) {
+		bad("trusted_proxies", "must include "+serveAddr+", the address Tailscale Serve connects from")
 	}
 	if c.AppPort != 0 && c.AppPort == c.FilesPort {
 		bad("app_port", "must differ from files_port")
@@ -389,9 +493,12 @@ func validate(f *file) (*Config, error) {
 			bad("groups", "a group has an empty name, or one with control characters or spaces around it")
 		}
 		for i, l := range logins {
+			switch {
 			// An empty login could match a request with no identity.
-			if !cleanText(l) {
+			case !cleanText(l):
 				bad("groups", "a group's login %d is empty, or has control characters or spaces around it", i+1)
+			case !servedLogin(l):
+				bad("groups", "a group's login %d is not as Tailscale Serve sends it, so it would never match: write a plain ASCII login as it is, and any other one exactly as the audit log shows it in \"sub\" (=?utf-8?q?...?=); see docs/config.md", i+1)
 			}
 		}
 	}
@@ -454,6 +561,24 @@ func validHost(s string) bool {
 
 func validFolderName(s string) bool {
 	return cleanText(s) && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
+}
+
+// servedLogin reports whether Tailscale Serve could send the login as written.
+// Serve sends printable ASCII as it is, and encodes every other login with
+// mime.QEncoding. A login is only checked here, never rewritten: internal/identity
+// compares it as text, so two logins can never become one.
+func servedLogin(s string) bool {
+	for i := range len(s) {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	if !strings.HasPrefix(s, "=?") {
+		return true
+	}
+	plain, err := new(mime.WordDecoder).DecodeHeader(s)
+	// plain == s: nothing in it could be decoded.
+	return err == nil && plain != s && utf8.ValidString(plain) && mime.QEncoding.Encode("utf-8", plain) == s
 }
 
 // cleanText reports whether s is non-empty with no control characters and no
