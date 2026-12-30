@@ -3,7 +3,7 @@ title: 'Search file names across a folder and its subfolders'
 type: feature
 ticket: '9'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '9d679165d388864510add161e470ce6a926d7b10'
 route: full
 route_source: auto

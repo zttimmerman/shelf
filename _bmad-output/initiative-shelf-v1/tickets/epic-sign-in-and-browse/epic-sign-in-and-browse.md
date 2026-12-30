@@ -16,6 +16,7 @@ companions:
   - _bmad-output/initiative-shelf-v1/decision-record-csp-files-port/decision-record-csp-files-port.md
   - _bmad-output/initiative-shelf-v1/decision-record-viewing-links/decision-record-viewing-links.md
 after: []
+status: done
 refined: true
 risk: high
 ---
@@ -205,3 +206,4 @@ Container on Unraid 7 (CAP-6, AD-2, limits):
 - Decision: 2026-12-23 — the author split story 5 into 10 (CI gates and supply chain) then 5 (config, listeners, CSRF, route audit), and story 6 into 11 (stand-in, dev stack, exclusion checks), 12 (audit writer) then 6 (sign-in, sessions, folder rules). Build order: 10, 5, 11, 12, 6, 7, 8, 9. The ADRs' mentions of stories 1.5 and 1.6 now map to these. The audit entry format doc moves from story 6 to story 12; the release build command doc is story 10's.
 - Decision: 2026-12-23 — the author accepted `-s -w` in story 10's release build command (E01-REQ-47) and the key name `app_listen_port` (E01-REQ-46).
 - Decision: 2026-12-23 — the author settled the audit folder conflict: it moves into Shelf's state directory (`<state dir>/audit/`, for example `/config/state/audit/`), so Shelf has one writable area and needs no extra Landlock rule. The audit rotation ADR's Status carries the dated path amendment (E01-REQ-51, E01-REQ-55).
+- Decision: 2026-12-29 — the author closed this epic and its 12 stories, on the [retrospective](epic-sign-in-and-browse-retrospective.md)'s closure check (accepted with open items, 2026-12-28). Still open, and waived for this epic only: a timed install (OKR-2, in E05) and the Unraid Tailscale check (E01-REQ-57). Its other open items stay in the retrospective.

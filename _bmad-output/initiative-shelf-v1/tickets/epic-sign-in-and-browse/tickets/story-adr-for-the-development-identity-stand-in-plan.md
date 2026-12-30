@@ -3,7 +3,7 @@ title: 'ADR for the development identity stand-in'
 type: chore
 ticket: '2'
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '60789812f4c8e6cd8b1f3fb6a1e6bbfc7af389d3'
 route: full
 route_source: auto

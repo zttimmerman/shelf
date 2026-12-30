@@ -3,7 +3,7 @@ title: 'Browse and sort a permitted folder'
 type: feature
 ticket: '8'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: '65fa0740738cfbe8b2015be61c7aebf3a65061d0'
 route: full
 route_source: auto

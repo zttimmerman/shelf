@@ -3,7 +3,7 @@ title: 'ADR for audit log rotation and retention'
 type: chore
 ticket: '4'
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '60789812f4c8e6cd8b1f3fb6a1e6bbfc7af389d3'
 route: full
 route_source: auto
