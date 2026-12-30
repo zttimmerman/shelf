@@ -16,7 +16,7 @@ sources:
 
 ## Status
 
-Accepted by the author, 2026-12-22. This record answers OQ-5 and amends INV-03.
+Accepted by the author, 2026-12-22. This record answers OQ-5 and amends INV-03. The [security review before E02](../review-e02-security-2026-12-29.md#viewing-link-rules) completes it, 2026-12-29: how the fields are encoded, a signed purpose, and session activity during one long response.
 
 ## Context
 

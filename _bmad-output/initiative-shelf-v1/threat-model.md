@@ -1,7 +1,7 @@
 ---
 title: "Shelf — Threat Model (design-time)"
 template: security-review
-version: 1.5.0
+version: 1.6.0
 status: draft
 created: "2026-12-05"
 updated: "2026-12-29"
@@ -58,7 +58,7 @@ methods: [STRIDE]
 - **TB3** Shelf ↔ IdP (back-channel token exchange; JWKS), *post-v1*
 - **TB4** Shelf process ↔ filesystem (`os.Root` + Landlock)
 - **TB5** App origin ↔ content origin (user bytes never run on the app origin)
-- **TB6** Shelf process ↔ ffmpeg WebAssembly sandbox (untrusted media is parsed only inside it)
+- **TB6** Shelf process ↔ WebAssembly sandbox. Untrusted media is parsed only inside it, except JPEG, PNG and GIF, which Go's standard library decodes for thumbnails under the limits in the [thumbnail decoding ADR](decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md) (amended 2026-12-29)
 
 ## Architecture and data flows
 
@@ -148,7 +148,7 @@ Status: E01's rows are [checked](#checked-in-e01); every other row is **unverifi
 | # | Threat | Planned control | Invariant | Check |
 |---|---|---|---|---|
 | I1 | Reading outside a user's roots or perms | Deny-by-default rules; root chosen by name from rules, never from a client path | INV-03 | Route permission audit + authZ tests |
-| I2 | Stored XSS via uploaded HTML/SVG stealing sessions | Content origin + `Content-Disposition: attachment` + `nosniff` + `CSP: sandbox` | INV-05 | Header tests on every content route |
+| I2 | Stored XSS via uploaded HTML/SVG stealing sessions | Content origin + `Content-Disposition: attachment` + `nosniff` + `CSP: sandbox`; media type from a fixed table, and text only as `text/plain` in a sandboxed frame ([text frame ADR](decision-record-text-frame/decision-record-text-frame.md)) | INV-05 | Header tests on every content route; browser test with HTML and SVG files that hold scripts |
 | I3 | XSS in app pages via filenames | `html/template` only, strict CSP, no inline script | INV-06 | Lint ban on `text/template` for HTML; CSP header test |
 | I4 | Secrets in logs, errors or URLs | No tokens/cookies in logs; generic client errors; share token in the path, never logged in full | INV-14 | Log-scrubbing test |
 | I5 | Directory listing reveals more than allowed | Listing goes through the same authZ and `fsroot` as reads | INV-01, INV-03 | AuthZ tests |
@@ -159,10 +159,10 @@ Status: E01's rows are [checked](#checked-in-e01); every other row is **unverifi
 | # | Threat | Planned control | Invariant | Check |
 |---|---|---|---|---|
 | D1 | Disk exhaustion via uploads | Per-request and per-root size limits; optional free-space floor | INV-12 | Limit tests |
-| D2 | Slowloris / connection exhaustion | Server timeouts (read-header, read, write, idle); `MaxHeaderBytes` | — | Config test |
+| D2 | Slowloris / connection exhaustion | Server timeouts (read-header, read, write, idle); `MaxHeaderBytes`; a streamed file renews its write limit only while data flows | — | Config test; stuck-client test |
 | D3 | *Post-v1.* Zip-download bombs (huge folders) | Streaming with an entry/byte cap; cancel on client disconnect | — | Test |
 | D4 | *Post-v1:* v1 has no login endpoint (author, 2026-12-22). Login flood | Rate limit `/login` and the callback per IP | INV-11 | Test |
-| D5 | A crafted or huge media file exhausts CPU or memory during thumbnailing, repackaging or conversion | Limits on dimensions, memory, run time and concurrent jobs; cancel on client disconnect | — | Limit tests with malicious samples |
+| D5 | A crafted or huge media file exhausts CPU or memory during thumbnailing, repackaging or conversion | Limits on dimensions, memory, run time and concurrent jobs; cancel on client disconnect. Thumbnails: the limits in the [thumbnail decoding ADR](decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md) | — | Limit tests with malicious samples |
 
 ### Elevation of privilege
 
@@ -206,6 +206,8 @@ The rows that E01 owns, as of 2026-12-29. Test names are Go tests; scripts are i
 | Bind mounts or other mount points inside a root are followed. | Accept; document. Landlock rules still bound access. | Before v1 release |
 | In v1, anyone using an unlocked device signed in to a listed Tailscale account has that account's access. | Accept for v1; document device locking and Tailscale key expiry. | Before v1 release |
 | *Post-v1.* A compromised IdP (A5) can sign in as anyone in an allowed group. | Accept (inherent to delegated authentication); recommend keeping the IdP private and updated, plus an optional `sub` allowlist per rule. | Architecture phase |
+| JPEG, PNG and GIF files are parsed inside the Shelf process for thumbnails. | Accept (author, 2026-12-29): Go's decoders are memory-safe, and run under hard limits ([ADR](decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)). | When a format is added |
+| Nothing limits how many files one account streams at once. | Accept for v1 (author, 2026-12-29): only the author's account signs in. | Before a wider release |
 | Landlock unavailable (kernel < 5.13, not enabled, or non-Linux). A check on 2026-12-20 found it unavailable inside a container on the target Unraid server (kernel 6.12.54). | Run in best-effort mode with a loud startup warning; `os.Root` is still the main control. On Unraid, mount only the folders Shelf serves. Decided in the [Landlock ADR](decision-record-landlock/decision-record-landlock.md): Shelf refuses to start if Landlock is present but does not hold. | Before v1 release |
 
 ## Remediation plan
@@ -217,7 +219,7 @@ Epic numbers are the [PRD's](prd-shelf-v1/prd-shelf-v1.md#epic-map).
 | Epic | Rows |
 |---|---|
 | E01 Sign in and browse | S1, S4, S5, S7, T1, T2, T3 (middleware), T5 (pins), R2, I1, I3, I4, I5, D2, E1, E2, E3 |
-| E02 View media | I2, I3, D5 (thumbnails) |
+| E02 View media | I2, I3, D5 (thumbnails), D2 (streams), S1 (files listener). Gaps per story: [security review](review-e02-security-2026-12-29.md#remediation-plan) |
 | E03 MKV and HEIC | E5, D5 |
 | E04 Manage files | T3 (its routes), T4, D1, R1 |
 | E05 Replace filebrowser | T5 (reproducible builds, signatures, SBOM) |
