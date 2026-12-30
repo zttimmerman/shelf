@@ -34,10 +34,13 @@ const (
 // ErrTooLong means that a folder name and path do not fit in a link.
 var ErrTooLong = errors.New("the path is too long for a viewing link")
 
-// Target is the file that a link opens.
+// Target is the file that a link opens. It never goes in a log line: it holds
+// the link ID (INV-14).
 type Target struct {
 	Folder string
 	Path   string // as it was minted: check it with fsroot.ValidPath
+
+	linkID string // of the session that minted the link
 }
 
 // Links mints and verifies viewing links. It may be used by several goroutines.
@@ -126,8 +129,14 @@ func (l *Links) Verify(link string) (Target, bool) {
 	if !ok || f.purpose != view || !l.sessions.Activity(f.linkID) {
 		return Target{}, false
 	}
+	f.Target.linkID = f.linkID
 	return f.Target, true
 }
+
+// Activity counts as activity in the session of a target that Verify returned,
+// and reports whether that session is still active. It is for a response that
+// goes on for long after its link was checked.
+func (l *Links) Activity(t Target) bool { return l.sessions.Activity(t.linkID) }
 
 type fields struct {
 	purpose, linkID string

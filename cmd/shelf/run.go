@@ -21,8 +21,8 @@ import (
 	"github.com/zttimmerman/shelf/internal/web"
 )
 
-// Limits on both listeners (threat D2). A route that streams media raises its
-// own write limit with http.ResponseController.
+// Limits on both listeners (threat D2). On the files listener a file's response
+// gets writeTimeout for each write, not for all of it.
 const (
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 30 * time.Second
@@ -31,6 +31,12 @@ const (
 	maxHeaderBytes    = 32 << 10
 
 	stopTimeout = 5 * time.Second
+
+	// filesSendBuffer is the kernel's send buffer for a files connection. A
+	// write that waits goes on only when about a third of the buffer is free
+	// again. Linux lets it grow to megabytes, and a client that takes a slow
+	// song steadily would then look stuck for longer than writeTimeout.
+	filesSendBuffer = 128 << 10
 )
 
 // errRefused means Shelf did not start; the log says why.
@@ -218,7 +224,7 @@ func listen(ctx context.Context, port int) (net.Listener, error) {
 // newServers returns the app and the files listener's server, in that order. The
 // app mints viewing links, and the files listener checks them against the same
 // sessions. newServers logs every error it returns.
-func newServers(cfg *config.Config, roots *fsroot.Roots, record func(audit.Entry) error, sessions *session.Store, links *viewlink.Links, log *slog.Logger) ([]*http.Server, error) {
+func newServers(cfg *config.Config, roots web.Folders, record func(audit.Entry) error, sessions *session.Store, links *viewlink.Links, log *slog.Logger) ([]*http.Server, error) {
 	app, err := web.Handler(web.Options{
 		Config:   cfg,
 		Sessions: sessions,
@@ -231,20 +237,33 @@ func newServers(cfg *config.Config, roots *fsroot.Roots, record func(audit.Entry
 		log.Error("route audit failed", "listener", "app", "error", err.Error())
 		return nil, err
 	}
-	files, err := content.Handler(content.Options{
-		Trusted: cfg.TrustedProxies,
-		Links:   links,
-		Files:   roots,
-		Log:     log,
+	files, err := newFilesServer(content.Options{
+		Trusted:    cfg.TrustedProxies,
+		Links:      links,
+		Files:      roots,
+		Log:        log,
+		WriteLimit: writeTimeout,
 	})
 	if err != nil {
 		log.Error("route audit failed", "listener", "files", "error", err.Error())
 		return nil, err
 	}
-	return []*http.Server{
-		newServer(log, "app", web.ErrorPage, app),
-		newServer(log, "files", content.ErrorPage, files),
-	}, nil
+	return []*http.Server{newServer(log, "app", web.ErrorPage, app), files}, nil
+}
+
+func newFilesServer(o content.Options) (*http.Server, error) {
+	h, err := content.Handler(o)
+	if err != nil {
+		return nil, err
+	}
+	s := newServer(o.Log, "files", content.ErrorPage, h)
+	s.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		if tcp, ok := c.(*net.TCPConn); ok {
+			_ = tcp.SetWriteBuffer(filesSendBuffer) // without it, only slow clients suffer
+		}
+		return ctx
+	}
+	return s, nil
 }
 
 func newServer(log *slog.Logger, name string, page reqlog.ErrorPage, h http.Handler) *http.Server {

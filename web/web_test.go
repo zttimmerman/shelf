@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,6 +45,8 @@ var samples = map[string][]any{
 	}},
 	PageView: {ViewData{Name: "a.pdf", Dir: "media", DirPath: "/browse/media"},
 		ViewData{Name: evil, Dir: evil, DirPath: "/browse/" + evil, Picture: "https://files.example/f/" + evil},
+		ViewData{Name: evil, Video: "https://files.example/f/" + evil}, ViewData{Name: evil, Audio: "https://files.example/f/" + evil},
+		ViewData{Name: evil, Video: "javascript:alert(1)"}, ViewData{Name: evil, Audio: "javascript:alert(1)"},
 		ViewData{Name: evil, DirPath: "javascript:alert(1)", Picture: "javascript:alert(1)"},
 	},
 	PageError: {ErrorData{Status: "Not Found", RequestID: "ABC"}, ErrorData{Status: evil, RequestID: evil}},
@@ -74,14 +78,15 @@ func TestEveryPagePassesPageCheck(t *testing.T) {
 			if p := pagecheck.Check(html); len(p) != 0 {
 				t.Errorf("page %s: %q\n%s", name, p, html)
 			}
-			for _, want := range []string{
-				`<link rel="stylesheet" href="/static/shelf.css">`,
-				`<script src="/static/htmx.min.js"></script>`,
-				`<script src="/static/shelf.js" defer></script>`,
-			} {
-				if !strings.Contains(html, want) {
-					t.Errorf("page %s lacks %s", name, want)
-				}
+			if want := `<link rel="stylesheet" href="/static/shelf.css">`; !strings.Contains(html, want) {
+				t.Errorf("page %s lacks %s", name, want)
+			}
+			scripts := []string{`<script src="/static/htmx.min.js">`, `<script src="/static/shelf.js" defer>`}
+			if name == PageView {
+				scripts = scripts[1:] // no script but Shelf's own (E02-REQ-24)
+			}
+			if got := regexp.MustCompile(`<script [^>]*>`).FindAllString(html, -1); !slices.Equal(got, scripts) {
+				t.Errorf("page %s has the scripts %q, want %q", name, got, scripts)
 			}
 			if rec.Code != http.StatusTeapot || rec.Header().Get("Content-Type") != "text/html; charset=utf-8" || rec.Header().Get("Cache-Control") != "no-store" {
 				t.Errorf("page %s: %d %v", name, rec.Code, rec.Header())

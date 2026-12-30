@@ -33,13 +33,21 @@ func (a *auth) view(w http.ResponseWriter, r *http.Request, p string) {
 		Dir:     shownPlace(folder, dir),
 		DirPath: browsePath(folder, dir) + orderOf(r).query(),
 	}
-	if media.TypeOf(p).Picture {
+	if view := media.TypeOf(p).View; view != "" {
 		link, err := a.links.Mint(current(r), folder, p)
 		if err != nil {
 			a.fail(w, r, "view failed", err)
 			return
 		}
-		data.Picture = a.filesOrigin + viewlink.Prefix + link
+		address := a.filesOrigin + viewlink.Prefix + link
+		switch view {
+		case media.Picture:
+			data.Picture = address
+		case media.Video:
+			data.Video = address
+		case media.Audio:
+			data.Audio = address
+		}
 	}
 	a.page(w, r, assets.PageView, data)
 }

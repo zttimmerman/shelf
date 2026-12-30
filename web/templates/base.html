@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{block "title" .}}Shelf{{end}}</title>
 <link rel="stylesheet" href="/static/shelf.css">
-<script src="/static/htmx.min.js"></script>
+{{block "htmx" .}}<script src="/static/htmx.min.js"></script>{{end}}
 <script src="/static/shelf.js" defer></script>
 </head>
 <body>

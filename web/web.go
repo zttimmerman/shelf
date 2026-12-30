@@ -218,13 +218,16 @@ type Result struct {
 	DirPath string
 }
 
-// ViewData is the detailed view of one file. Both addresses in it are already
-// escaped.
+// ViewData is the detailed view of one file. The addresses in it are already
+// escaped. At most one of Picture, Video and Audio is set: the viewing link of
+// the file, by what shows it. With none, Shelf cannot show the type.
 type ViewData struct {
 	Name    string // the file's
 	Dir     string // the directory it is in, with the folder's name
 	DirPath string // that directory's page
-	Picture string // the viewing link of a picture; empty if Shelf cannot show the type
+	Picture string
+	Video   string
+	Audio   string
 }
 
 // ErrorData is the error page. It has no place for a detail (INV-14).

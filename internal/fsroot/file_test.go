@@ -84,6 +84,26 @@ func TestOpenFile(t *testing.T) {
 	}
 }
 
+// TestSeek: contents are read from where Seek says, also past the end, as for a
+// byte range (E02-REQ-25).
+func TestSeek(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "file"), "0123456789")
+	f, err := open(t, dir).Open("media", "file")
+	must(t, err)
+	defer func() { _ = f.Close() }()
+	for _, c := range []struct {
+		offset int64
+		want   string
+	}{{7, "789"}, {0, "0123456789"}, {9, "9"}, {10, ""}, {1 << 40, ""}} {
+		at, err := f.Seek(c.offset, io.SeekStart)
+		must(t, err)
+		if got, err := io.ReadAll(f); err != nil || at != c.offset || string(got) != c.want {
+			t.Errorf("from %d: at %d, %q, %v", c.offset, at, got, err)
+		}
+	}
+}
+
 // TestOpenLeavesWriter: a process that waits to write to a FIFO still waits
 // after Open. Opening the FIFO would let it go on, and then break its pipe.
 func TestOpenLeavesWriter(t *testing.T) {
@@ -144,7 +164,13 @@ func TestOpenFileFaults(t *testing.T) {
 
 	f, err := r.Open("media", marker)
 	must(t, err)
+	if _, err := f.Seek(-1, io.SeekStart); err == nil || strings.Contains(err.Error(), marker) {
+		t.Errorf("seeking before the start: %v", err)
+	}
 	must(t, f.Close())
+	if _, err := f.Seek(0, io.SeekStart); err == nil || strings.Contains(err.Error(), marker) {
+		t.Errorf("seeking in a closed file: %v", err)
+	}
 	_, err = f.Read(make([]byte, 1))
 	if err == nil || err == io.EOF || strings.Contains(err.Error(), marker) {
 		t.Errorf("reading a closed file: %v", err)

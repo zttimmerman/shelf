@@ -97,6 +97,7 @@ func Middleware(logger *slog.Logger, listener string, page ErrorPage, next http.
 				slog.String("listener", listener),
 				slog.String("route", route),
 				slog.Int("status", status),
+				slog.Int64("bytes", rec.sent(r)),
 				slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 			}
 			level := slog.LevelInfo
@@ -115,11 +116,22 @@ func Middleware(logger *slog.Logger, listener string, page ErrorPage, next http.
 	})
 }
 
-// recorder notes the status. Unwrap lets http.ResponseController reach the
-// real writer.
+// recorder notes the status and counts the body's bytes. Unwrap lets
+// http.ResponseController reach the real writer.
 type recorder struct {
 	http.ResponseWriter
 	status int
+	bytes  int64
+}
+
+// sent returns how many bytes of the body were handed to the connection. A
+// client that went away may have received fewer. net/http takes what a handler
+// writes for a HEAD request, and sends none of it.
+func (r *recorder) sent(req *http.Request) int64 {
+	if req.Method == http.MethodHead {
+		return 0
+	}
+	return r.bytes
 }
 
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
@@ -135,7 +147,9 @@ func (r *recorder) Write(b []byte) (int, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK
 	}
-	return r.ResponseWriter.Write(b)
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += int64(n)
+	return n, err
 }
 
 // FlushError is what http.ResponseController calls to flush. A flush starts the
