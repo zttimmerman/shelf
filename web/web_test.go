@@ -42,7 +42,8 @@ var samples = map[string][]any{
 		Name: evil, Path: evil, Browse: "/browse/" + evil, Notices: []string{evil},
 		Search: SearchForm{Action: "/search/" + evil, Query: evil},
 		Results: []Result{
-			{Name: evil, Path: "/browse/" + evil, Kind: evil, Dir: evil, DirPath: "/browse/" + evil},
+			{Name: evil, Path: "/browse/" + evil, Kind: evil, Dir: evil, DirPath: "/browse/" + evil, Placeholder: evil, Thumb: "https://files.example/f/" + evil},
+			{Name: evil, Thumb: "javascript:alert(1)"},
 			{Name: evil, Path: "javascript:alert(1)", Dir: evil, DirPath: "javascript:alert(1)"}, {Name: evil, Dir: evil},
 		},
 	}},

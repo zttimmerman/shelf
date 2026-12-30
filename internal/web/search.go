@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/zttimmerman/shelf/internal/fsroot"
+	"github.com/zttimmerman/shelf/internal/media"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	assets "github.com/zttimmerman/shelf/web"
 )
@@ -29,7 +30,7 @@ func (a *auth) search(w http.ResponseWriter, r *http.Request, p string) {
 	folder := r.PathValue("folder")
 	query := strings.TrimSpace(r.URL.Query().Get("q")) // phone keyboards add spaces
 	if query == "" {
-		a.page(w, r, assets.PageSearch, searchData(folder, p, "", nil))
+		a.page(w, r, assets.PageSearch, searchData(folder, p, "", nil, nil))
 		return
 	}
 
@@ -55,7 +56,7 @@ func (a *auth) search(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 
-	data := searchData(folder, p, query, found.Matches)
+	data := searchData(folder, p, query, found.Matches, a.thumb(r, folder))
 	if found.Limited {
 		data.Notices = append(data.Notices, fmt.Sprintf("Partial results: the search stopped at %d results.", searchLimit))
 	}
@@ -92,8 +93,8 @@ func foldRune(r rune) rune {
 
 // searchData builds the page of a search of the directory p. It sorts the
 // matches in place: by location, each directory before what is below it, then
-// by name.
-func searchData(folder, p, query string, matches []fsroot.Match) assets.SearchData {
+// by name. It reads no file: thumb is as for folderData.
+func searchData(folder, p, query string, matches []fsroot.Match, thumb func(p string) string) assets.SearchData {
 	d := assets.SearchData{
 		Name:   shown(folder),
 		Browse: browsePath(folder, p),
@@ -118,7 +119,10 @@ func searchData(folder, p, query string, matches []fsroot.Match) assets.SearchDa
 			cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Name, b.Name))
 	})
 	for _, m := range matches {
-		x := assets.Result{Name: shown(m.Name), Kind: string(m.Kind), Dir: shownPlace(folder, m.Dir)}
+		x := assets.Result{Name: shown(m.Name), Kind: string(m.Kind), Dir: shownPlace(folder, m.Dir), Placeholder: string(m.Kind)}
+		if m.Kind == fsroot.File {
+			x.Placeholder = media.Placeholder(m.Name)
+		}
 		// A path that no address can hold is shown without a link.
 		if fsroot.ValidPath(m.Dir) {
 			x.DirPath = browsePath(folder, m.Dir)
@@ -128,6 +132,9 @@ func searchData(folder, p, query string, matches []fsroot.Match) assets.SearchDa
 					x.Path = browsePath(folder, self)
 				case fsroot.File:
 					x.Path = viewPath(folder, self)
+					if media.TypeOf(m.Name).Thumbnail {
+						x.Thumb = thumb(self)
+					}
 				}
 			}
 		}

@@ -19,3 +19,7 @@
 <button>Search</button>
 </form>
 {{end}}
+{{/* A row's picture, which leads where its name does. */ -}}
+{{define "pic"}}<td class="pic">{{if .Path}}<a href="{{.Path}}" tabindex="-1" aria-hidden="true">{{template "thumb" .}}</a>{{else}}{{template "thumb" .}}{{end}}</td>{{end}}
+{{/* The placeholder is the span's own. The image covers it once it has loaded. */ -}}
+{{define "thumb"}}<span class="thumb {{.Placeholder}}">{{with .Thumb}}<img loading="lazy" src="{{.}}" alt="">{{end}}</span>{{end}}

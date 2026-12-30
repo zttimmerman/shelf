@@ -277,8 +277,9 @@ func TestSearchRealFolders(t *testing.T) {
 		code, body := open("bob", "/search/"+c.path)
 		var got []string
 		for l := range strings.Lines(body) {
-			if strings.HasPrefix(l, "<tr><td>") {
-				got = append(got, strings.TrimSpace(l))
+			if strings.HasPrefix(l, `<tr><td class="pic">`) {
+				_, rest, _ := strings.Cut(l, "</td>") // the picture
+				got = append(got, "<tr>"+strings.TrimSpace(rest))
 			}
 		}
 		if code != 200 || !slices.Equal(got, c.want) || strings.Contains(body, "Partial") {
@@ -286,7 +287,7 @@ func TestSearchRealFolders(t *testing.T) {
 		}
 	}
 
-	if code, body := open("alice", "/search/private?q=beach"); code != 200 || strings.Count(body, "<tr><td>") != 2 {
+	if code, body := open("alice", "/search/private?q=beach"); code != 200 || strings.Count(body, `<tr><td class="pic">`) != 2 {
 		t.Errorf("alice in her own folder: %d", code)
 	}
 	for _, p := range []string{

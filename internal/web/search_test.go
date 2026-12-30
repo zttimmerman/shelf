@@ -18,7 +18,7 @@ import (
 	"github.com/zttimmerman/shelf/web/pagecheck"
 )
 
-var resultRe = regexp.MustCompile(`<tr><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td></tr>`)
+var resultRe = regexp.MustCompile(`<tr><td class="pic">.*?</td><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td></tr>`)
 
 // results returns the rows of a results page: link, name, kind, the link to
 // the location and the location.
@@ -31,7 +31,7 @@ func results(t *testing.T, body string) [][]string {
 		}
 		out = append(out, m[1:])
 	}
-	if n := strings.Count(body, "<tr><td>"); n != len(out) {
+	if n := strings.Count(body, `<tr><td class="pic">`); n != len(out) {
 		t.Fatalf("%d rows, but %d read:\n%s", n, len(out), body)
 	}
 	if p := pagecheck.Check(body); len(p) > 0 {
@@ -94,6 +94,47 @@ func TestSearchResults(t *testing.T) {
 	for path, action := range map[string]string{"/browse/media": "/search/media", "/browse/media/a/b?sort=size": "/search/media/a/b"} {
 		if body := e.do(request{login: alice, path: path}).Body.String(); !strings.Contains(body, `method="get" action="`+action+`"`) || !strings.Contains(body, `name="q" value=""`) {
 			t.Errorf("%s has no search box for %s: %s", path, action, body)
+		}
+	}
+}
+
+// TestSearchPictures: results have the same pictures as a listing, each with a
+// link to that file alone, and no file is opened (E02-REQ-32, E02-REQ-33).
+func TestSearchPictures(t *testing.T) {
+	e := newEnv(t, "")
+	e.files.found.Matches = []fsroot.Match{
+		{Dir: ".", Name: "x.jpg", Kind: fsroot.Dir},
+		{Dir: "a", Name: "x.PNG", Kind: fsroot.File},
+		{Dir: "a", Name: "x.mkv", Kind: fsroot.File},
+		{Dir: "a", Name: "x.pdf", Kind: fsroot.File},
+		{Dir: "a", Name: `x\.jpg`, Kind: fsroot.File}, // no address can hold it
+		{Dir: "b c", Name: "x.jpg", Kind: fsroot.File},
+	}
+	want := [][]string{ // where it leads, the placeholder, and the file of the thumbnail
+		{"/browse/media/x.jpg", "folder", ""},
+		{"/view/media/a/x.mkv", "video", ""},
+		{"/view/media/a/x.pdf", "file", ""},
+		{"/view/media/a/x.PNG", "picture", "media/a/x.PNG"},
+		{"", "picture", ""},
+		{"/view/media/b%20c/x.jpg", "picture", "media/b c/x.jpg"},
+	}
+	got := pics(t, e.do(request{login: alice, path: "/search/media?q=x"}).Body.String())
+	for _, pic := range got {
+		if pic[2] == "" {
+			continue
+		}
+		target, ok := e.links.Verify(pic[2])
+		if !ok {
+			t.Errorf("a bad link for %s", pic[0])
+		}
+		pic[2] = target.Folder + "/" + target.Path
+	}
+	if !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("%q\nwant\n%q", got, want)
+	}
+	for _, call := range e.files.calls {
+		if strings.HasPrefix(call, "open") {
+			t.Errorf("the search opened a file: %s", call)
 		}
 	}
 }
