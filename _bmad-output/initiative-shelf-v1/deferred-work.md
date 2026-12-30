@@ -25,3 +25,11 @@
 - source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-view-media/tickets/story-play-and-seek-video-and-audio-plan.md`
   summary: Check on real devices that a slow or paused player is not cut off for good behind Tailscale Serve (medium if true, unverified).
   evidence: Shelf's 128 KB send buffer covers only the hop to Serve, whose own buffers may hide a client's progress for over 60 s. Chrome 159 kept a paused song ready for 75 s, but playing on was not tested. The author settles it with a film of over an hour and a pause of a few minutes. The log then says whether Shelf stopped a response.
+
+- source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-view-media/tickets/story-play-and-seek-video-and-audio-plan.md`
+  summary: An MP4 whose sound the browser cannot play, such as AC-3, E-AC-3 or DTS, plays silently; E03's sound conversion should cover MP4 as well as MKV.
+  evidence: The author's 1080p HEVC film with E-AC-3 7.1 (by its file name) played with no sound in Chrome on 2026-12-30. The brief plans to convert unsupported audio, but the PRD names only MKV for it, and Shelf sends every MP4 as it is.
+
+- source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-view-media/tickets/story-play-and-seek-video-and-audio-plan.md`
+  summary: The detailed view says nothing when a video plays without its sound.
+  evidence: The browser reports no error in that case (the film above). A notice needs a sign that works across browsers. Chrome and Safari do not offer the same one, so check that first, and do not warn about a video that has no sound at all.
