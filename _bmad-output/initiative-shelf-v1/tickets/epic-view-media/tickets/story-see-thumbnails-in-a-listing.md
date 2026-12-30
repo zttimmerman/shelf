@@ -125,4 +125,6 @@ Verify: in the dev stack, a folder of photos shows upright thumbnails as rows an
 - The time limit can overrun by under 1 s, because the decoder is only stopped when it reads (the ADR's estimate).
 - Run the filesystem and cache tests with `TMPDIR` on `/data` too (E01 retrospective).
 - Result: 2026-12-30 — the release build, with the ADR's kinds of crafted files made again for this, never held more than 192 MB (`VmHWM`, on this machine, all files in a row and then all at once, twice each). It holds 12 MB when idle, and 17 MB a few seconds after. The 12 MP progressive JPEG with 1,000 scans took 1.7 s and 104 MB; the 20 MP 16-bit PNG 0.3 s and 175 MB; a 22 MP one, just under the limit, 190 MB; the slowest file just under the limit took 3.4 s. The 49 MP and 256 MP progressive JPEGs, a 139 MB PNG of 48 MP and a file just over 100 MB were refused within 1 ms (E02-REQ-37).
-- Open: the author's look at a folder of photos as rows and as a grid, on the iPhone and the Mac, after publishing.
+- Result: 2026-12-30 (author, after publishing) — grid, detailed view and back to the grid works. An MKV had the placeholder for "other file" (E02-REQ-33); fixed. In a folder of scans only one thumbnail showed; the cause is open, probably the 100 MB or 180 MB limit (E02-REQ-37), as one scan there is 258 MB.
+- Decision: 2026-12-30 (author) — reported that search results have no thumbnails, so they now show the same pictures as a listing, in rows only.
+- Open: that cause, from the log lines `file has no thumbnail`; and the look on the iPhone.

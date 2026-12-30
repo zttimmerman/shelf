@@ -196,9 +196,8 @@ func folderData(folder, p string, o order, entries []fsroot.Entry, thumb func(p 
 	}
 	for _, e := range entries {
 		x := assets.Entry{Name: shown(e.Name), Kind: string(e.Kind), Placeholder: string(e.Kind)}
-		t := media.TypeOf(e.Name)
 		if e.Kind == fsroot.File {
-			x.Placeholder = t.Placeholder()
+			x.Placeholder = media.Placeholder(e.Name)
 		}
 		// A name that no valid path can hold is shown without a link.
 		if self := path.Join(p, e.Name); fsroot.ValidPath(e.Name) {
@@ -207,7 +206,7 @@ func folderData(folder, p string, o order, entries []fsroot.Entry, thumb func(p 
 				x.Path = browsePath(folder, self) + o.query()
 			case fsroot.File:
 				x.Path = viewPath(folder, self) + o.query()
-				if t.Thumbnail {
+				if media.TypeOf(e.Name).Thumbnail {
 					x.Thumb = thumb(self)
 				}
 			}

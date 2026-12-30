@@ -222,12 +222,15 @@ type SearchData struct {
 // Result is one row of the results. Path is a folder's or a file's own page,
 // and is empty for anything that has none. Dir is the directory it is in, with the folder's
 // name, and DirPath that directory's page, or empty if no address can hold it.
+// Thumb and Placeholder are as in an Entry.
 type Result struct {
-	Name    string
-	Path    string
-	Kind    string
-	Dir     string
-	DirPath string
+	Name        string
+	Path        string
+	Kind        string
+	Dir         string
+	DirPath     string
+	Thumb       string
+	Placeholder string
 }
 
 // ViewData is the detailed view of one file. The addresses in it are already

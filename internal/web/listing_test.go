@@ -147,7 +147,7 @@ func TestThumbnails(t *testing.T) {
 	var entries []fsroot.Entry
 	want := map[string][2]string{ // the placeholder, and whether there is a thumbnail
 		"a.jpg": {"picture", "yes"}, "B.JPEG": {"picture", "yes"}, "c d?.png": {"picture", "yes"}, "e.gif": {"picture", "yes"},
-		"f.webp": {"picture"}, "g.svg": {"picture"}, "h.mp4": {"video"}, "i.mp3": {"audio"}, "j.pdf": {"file"}, "k": {"file"}, `back\slash.jpg`: {"picture"},
+		"f.webp": {"picture"}, "g.svg": {"picture"}, "h.mp4": {"video"}, "H.mkv": {"video"}, "i.mp3": {"audio"}, "j.pdf": {"file"}, "k": {"file"}, `back\slash.jpg`: {"picture"},
 		strings.Repeat("a", 250) + ".jpg": {"picture", "yes"},
 	}
 	for name := range want {
@@ -202,10 +202,15 @@ func TestThumbnailAccess(t *testing.T) {
 	if got := pics(t, e.do(request{login: alice, path: "/browse/private"}).Body.String()); len(got) != 1 || got[0][2] == "" {
 		t.Fatalf("alice sees %q, so this checks nothing", got)
 	}
+	e.files.found.Matches = []fsroot.Match{{Dir: ".", Name: "a.jpg", Kind: fsroot.File}}
+	if got := pics(t, e.do(request{login: alice, path: "/search/private?q=jpg"}).Body.String()); len(got) != 1 || got[0][2] == "" {
+		t.Fatalf("alice finds %q, so this checks nothing", got)
+	}
 	cookie := e.signIn(t, bob)
-	rec := e.do(request{login: bob, cookie: cookie, path: "/browse/private"})
-	wantErrorPage(t, rec, 404, e.lastID(t))
-	for _, path := range []string{"/", "/browse/private", "/browse/media", "/browse/kids", "/search/media?q=jpg"} {
+	for _, path := range []string{"/browse/private", "/search/private?q=jpg"} {
+		wantErrorPage(t, e.do(request{login: bob, cookie: cookie, path: path}), 404, e.lastID(t))
+	}
+	for _, path := range []string{"/", "/browse/private", "/search/private?q=jpg", "/browse/media", "/browse/kids", "/search/media?q=jpg"} {
 		body := e.do(request{login: bob, cookie: cookie, path: path}).Body.String()
 		for _, m := range regexp.MustCompile(`/f/([A-Za-z0-9_-]+)`).FindAllStringSubmatch(body, -1) {
 			if got, ok := e.links.Verify(m[1]); !ok || got.Folder != "media" {
@@ -250,7 +255,7 @@ func TestGrid(t *testing.T) {
 		{"?view=grid&dir=desc&sort=size", true, "?sort=size&dir=desc", "?sort=size&dir=desc&view=grid"},
 	} {
 		body := get("/browse/media/sub" + c.query)
-		if got := strings.Contains(body, `<table class="listing files grid">`); got != c.grid || !got && !strings.Contains(body, `<table class="listing files">`) {
+		if got := strings.Contains(body, `<table class="listing pics files grid">`); got != c.grid || !got && !strings.Contains(body, `<table class="listing pics files">`) {
 			t.Errorf("%s: a grid %v, want %v", c.query, got, c.grid)
 		}
 		for _, want := range []string{link("/browse/media/sub"+c.rows, "Rows", !c.grid), link("/browse/media/sub"+c.cols, "Grid", c.grid)} {

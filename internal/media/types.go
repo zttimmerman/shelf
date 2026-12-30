@@ -3,6 +3,7 @@
 package media
 
 import (
+	"cmp"
 	"path"
 	"strings"
 )
@@ -20,15 +21,6 @@ type Type struct {
 	Disposition string
 	View        View
 	Thumbnail   bool // Thumbnail can make one
-}
-
-// Placeholder is the kind of the picture that a listing shows for a file of the
-// type without a thumbnail: its View, or "file".
-func (t Type) Placeholder() string {
-	if t.View == "" {
-		return "file"
-	}
-	return string(t.View)
 }
 
 // View is how the detailed view shows a type.
@@ -70,11 +62,33 @@ var types = map[string]Type{
 	"opus": {"audio/ogg", Inline, Audio, false},
 }
 
+// kinds are more extensions that say what a file is, for its placeholder only.
+// Shelf cannot show these files, and sends them as unknown ones.
+var kinds = map[string]View{
+	"mkv": Video, "avi": Video, "wmv": Video, "mpg": Video, "mpeg": Video, "m2ts": Video,
+	"vob": Video, "flv": Video, "3gp": Video, "ogv": Video,
+	"mka": Audio, "wma": Audio, "aif": Audio, "aiff": Audio,
+	"heic": Picture, "heif": Picture, "tif": Picture, "tiff": Picture,
+}
+
+// Placeholder is the kind of the picture that a page shows for the file at p
+// when it has no thumbnail: a View, or "file". It says nothing about how the
+// file is sent.
+func Placeholder(p string) string {
+	if v := cmp.Or(TypeOf(p).View, kinds[ext(p)]); v != "" {
+		return string(v)
+	}
+	return "file"
+}
+
+// ext is the part of the name after the last dot, in lower case.
+func ext(p string) string { return strings.ToLower(strings.TrimPrefix(path.Ext(p), ".")) }
+
 // TypeOf returns the type of the file at p. It goes by the part of the name
 // after the last dot, without case, and by nothing else: never by the contents,
 // the server's own tables or a guess (INV-05).
 func TypeOf(p string) Type {
-	if t, ok := types[strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))]; ok {
+	if t, ok := types[ext(p)]; ok {
 		return t
 	}
 	return unknown

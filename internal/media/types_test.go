@@ -49,10 +49,16 @@ func TestTypeOf(t *testing.T) {
 
 func TestPlaceholder(t *testing.T) {
 	for name, want := range map[string]string{
-		"a.jpg": "picture", "a.webp": "picture", "a.svg": "picture", "a.mp4": "video", "a.mp3": "audio", "a.pdf": "file", "a.mkv": "file", "a.txt": "file", "README": "file",
+		"a.jpg": "picture", "a.webp": "picture", "a.svg": "picture", "a.mp4": "video", "a.mp3": "audio", "a.pdf": "file", "a.mkv": "video", "A.B.MKV": "video", "a.avi": "video", "a.mka": "audio", "a.heic": "picture", "a.ts": "file", "mkv": "file", "a.mkv/b": "file", "a.txt": "file", "README": "file",
 	} {
-		if got := TypeOf(name).Placeholder(); got != want {
+		if got := Placeholder(name); got != want {
 			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+	// A placeholder changes nothing about how a file is sent.
+	for ext := range kinds {
+		if got := TypeOf("a." + ext); got != unknown {
+			t.Errorf("%s: %+v, want an unknown type", ext, got)
 		}
 	}
 }

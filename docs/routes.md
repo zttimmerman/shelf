@@ -71,7 +71,9 @@ A listing reads one directory, through `internal/fsroot`, on each request. It op
 
 **Rows or grid.** `?view=grid` shows the listing as a grid, with only pictures and names. A missing or unknown value is rows. The entries, their order and the notices are the same in both. The links to sort, to subfolders, to files and Up keep the choice, and so does the way back from the detailed view. Home and the search box do not. Shelf remembers it nowhere else.
 
-**Pictures.** A JPEG, PNG or GIF file has a [thumbnail](#thumbnails), each with a new [viewing link](viewing-links.md) of its own. The browser asks for those on or near the screen, and for the others when they come near. Everything else has a placeholder for its kind: folder, picture, video, audio, other file, link. The placeholder also shows when a thumbnail does not load, or when the path is too long for a link. Choosing the picture opens what the name opens. Search results have no pictures.
+**Pictures.** A JPEG, PNG or GIF file has a [thumbnail](#thumbnails), each with a new [viewing link](viewing-links.md) of its own. The browser asks for those on or near the screen, and for the others when they come near. Everything else has a placeholder for its kind: folder, picture, video, audio, other file, link. The placeholder also shows when a thumbnail does not load, or when the path is too long for a link. Choosing the picture opens what the name opens.
+
+A placeholder goes by the name only. `.mkv`, `.avi`, `.heic` and other known extensions get the one for their kind, although Shelf cannot show those files yet. Files ending in `.ts` get the one for other files, because they can be TypeScript or video.
 
 **Paths (INV-04).** A path is what is left after HTTP's one decode. It must be valid UTF-8 and relative, with no NUL, no backslash and no empty, `.` or `..` element. Anything else gets 404 before `fsroot` is called; Shelf never cleans a path into a good one. So an address with a trailing slash gets 404. Because the one decode comes first, an encoded slash is a slash: `/browse/media/2024%2Ftrip` shows the same listing as `/browse/media/2024/trip`, which is the form Shelf's own links use.
 
@@ -98,7 +100,7 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 
 **Matching.** A name matches if it contains the query, whatever the case of either. Spaces around the query do not count. An accented letter can be stored as one character or as two, and the two forms do not match each other. A missing or empty query shows the page with its search box and reads nothing, so it does not say whether the directory exists.
 
-**Results.** Each one shows its name, its type and its location, which links to the listing of the directory it is in. A folder also links to its own listing, and a file to its [detailed view](#the-detailed-view). They are sorted by location, then by name. The searched directory itself is not a result.
+**Results.** Each one shows its [picture](#listings), as rows in a listing do, its name, its type and its location, which links to the listing of the directory it is in. A folder also links to its own listing, and a file to its [detailed view](#the-detailed-view). They are sorted by location, then by name. The searched directory itself is not a result.
 
 **Reading.** Every search walks the directories through `internal/fsroot`; there is no index. It reads them level by level, so what is near the start is found first. A search has the same access check, path rules and errors as a [listing](#listings).
 

@@ -66,13 +66,7 @@ func (a *auth) list(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 
-	data := folderData(folder, p, orderOf(r), listing.Entries, func(p string) string {
-		link, err := a.links.Mint(current(r), folder, p)
-		if err != nil { // the path does not fit in a link
-			return ""
-		}
-		return a.filesOrigin + viewlink.Prefix + link + viewlink.Thumb
-	})
+	data := folderData(folder, p, orderOf(r), listing.Entries, a.thumb(r, folder))
 	// What was read came in the disk's order, so what is missing is not simply
 	// the end of the sorted list. After a timeout, nothing may be missing.
 	if listing.Limited {
@@ -87,6 +81,19 @@ func (a *auth) list(w http.ResponseWriter, r *http.Request, p string) {
 		data.Notices = append(data.Notices, "Some entries could not be read, so their details are missing.")
 	}
 	a.page(w, r, assets.PageFolder, data)
+}
+
+// thumb returns what gives the address of the thumbnail of a file in the folder,
+// from its path, for the session of the request. The address is empty if the path
+// does not fit in a link.
+func (a *auth) thumb(r *http.Request, folder string) func(p string) string {
+	return func(p string) string {
+		link, err := a.links.Mint(current(r), folder, p)
+		if err != nil {
+			return ""
+		}
+		return a.filesOrigin + viewlink.Prefix + link + viewlink.Thumb
+	}
 }
 
 func (a *auth) page(w http.ResponseWriter, r *http.Request, name string, data any) {

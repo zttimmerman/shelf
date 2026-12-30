@@ -181,7 +181,7 @@ var mixed = sync.OnceValue(func() map[string][]byte {
 	}
 	return map[string][]byte{
 		"a.jpg": asJPEG.Bytes(), "b.png": asPNG.Bytes(), "c.gif": asGIF.Bytes(), "damaged.jpg": asJPEG.Bytes()[:700],
-		"text.jpg": []byte("just some text"), "e.webp": {1}, "f.mp4": {1}, "g.mp3": {1}, "h.pdf": {1},
+		"text.jpg": []byte("just some text"), "e.webp": {1}, "f.mp4": {1}, "g.mp3": {1}, "h.pdf": {1}, "i.mkv": {1},
 	}
 })
 
@@ -203,6 +203,20 @@ func (m madeUp) List(ctx context.Context, folder, path string, limit int) (fsroo
 		return m.Roots.List(ctx, folder, path, limit)
 	}
 	return l, nil
+}
+
+// Search finds the files of the folder mixed when it starts there.
+func (m madeUp) Search(ctx context.Context, folder, path string, limit int, match func(string) bool) (fsroot.Found, error) {
+	if path != "mixed" {
+		return m.Roots.Search(ctx, folder, path, limit, match)
+	}
+	var f fsroot.Found
+	for name := range mixed() {
+		if match(name) {
+			f.Matches = append(f.Matches, fsroot.Match{Dir: "mixed", Name: name, Kind: fsroot.File})
+		}
+	}
+	return f, nil
 }
 
 const (
@@ -772,7 +786,7 @@ func (b *browser) thumbs(t *testing.T) (out []thumbState) {
 	t.Helper()
 	var text string
 	b.run(t, &text, `
-		return JSON.stringify(Array.from(document.querySelectorAll(".files tbody tr"), row => {
+		return JSON.stringify(Array.from(document.querySelectorAll(".pics tbody tr"), row => {
 			const [pic, name] = row.cells, box = pic.querySelector(".thumb"), img = box.querySelector("img"), at = box.getBoundingClientRect();
 			return {Name: name.textContent, Leads: pic.querySelector("a")?.href, To: name.querySelector("a")?.href,
 				Thumb: img !== null, Shows: img !== null && img.complete && img.naturalWidth > 0 && img.getClientRects().length > 0,
@@ -791,8 +805,8 @@ func testThumbs(t *testing.T, s *site, b *browser) {
 	defer s.setSlowScript(false)
 	for _, slow := range []bool{false, true} { // then a thumbnail fails before the script runs
 		s.setSlowScript(slow)
-		for _, query := range []string{"", "?view=grid"} {
-			b.open(t, s.app+"/browse/media/mixed"+query)
+		for page, entries := range map[string]int{"/browse/media/mixed": 11, "/browse/media/mixed?view=grid": 11, "/search/media/mixed?q=.": 10} {
+			b.open(t, s.app+page)
 			var got []thumbState
 			settled := func() bool {
 				got = b.thumbs(t)
@@ -806,10 +820,10 @@ func testThumbs(t *testing.T, s *site, b *browser) {
 				}
 				return failed == 2
 			}
-			eventually(t, fmt.Sprintf("the thumbnails show, but for two (slow script %v)", slow), settled)
-			glyphs := map[string]string{"sub": "📁", "e.webp": "🖼", "damaged.jpg": "🖼", "text.jpg": "🖼", "f.mp4": "🎬", "g.mp3": "🎵", "h.pdf": "📄"}
-			if len(got) != 10 {
-				t.Fatalf("%d entries", len(got))
+			eventually(t, fmt.Sprintf("the thumbnails of %s show, but for two (slow script %v)", page, slow), settled)
+			glyphs := map[string]string{"sub": "📁", "e.webp": "🖼", "damaged.jpg": "🖼", "text.jpg": "🖼", "f.mp4": "🎬", "g.mp3": "🎵", "h.pdf": "📄", "i.mkv": "🎬"}
+			if len(got) != entries {
+				t.Fatalf("%s: %d entries, want %d", page, len(got), entries)
 			}
 			for _, e := range got {
 				glyph, placeholder := glyphs[e.Name]
@@ -875,6 +889,11 @@ func testGrid(t *testing.T, s *site, b *browser) {
 	defer b.must(t, http.MethodPost, "/window/rect", map[string]any{"width": 1000, "height": 800}, nil)
 	for width, want := range map[int]int{1000: 4, 500: 2} { // Chrome's smallest window is about 500 wide
 		b.must(t, http.MethodPost, "/window/rect", map[string]any{"width": width, "height": 800}, nil)
+		b.open(t, s.app+"/search/media/mixed?q=.")
+		if n := columns(); n != 1 {
+			t.Errorf("%d wide: search results have %d entries side by side", width, n)
+		}
+		fits("search results")
 		b.open(t, s.app+"/browse/media/mixed?sort=size&dir=desc")
 		if n := columns(); n != 1 {
 			t.Errorf("%d wide: rows have %d entries side by side", width, n)

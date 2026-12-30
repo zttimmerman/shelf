@@ -166,7 +166,7 @@ want_listing() {
 # another case, and one of photos does not. It is also her want_home session.
 want_search() {
 	local origin=${*: -1} folder body
-	local row='<tr><td><a href="/view/documents/welcome.txt">welcome.txt</a></td><td>file</td><td><a href="/browse/documents">documents</a></td></tr>'
+	local row='<td><a href="/view/documents/welcome.txt">welcome.txt</a></td><td>file</td><td><a href="/browse/documents">documents</a></td></tr>'
 	for folder in documents photos; do
 		body=$("${@:1:$#-1}" -b "$work/cookies" -w '\nstatus %{http_code}\n' "$origin/search/$folder?q=WELCOME" 2>&1)
 		if [[ $body == *$'\nstatus 200' && $folder == documents && $body == *"$row"* ]]; then
