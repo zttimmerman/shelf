@@ -83,5 +83,7 @@ Verify: on the author's iPhone, a test MP4 starts within 5 s over Tailscale and 
 - High risk: one check beyond the criteria — the author plays one film for over an hour, then seeks.
 - Result: 2026-12-30 (author, over Tailscale, on the iPhone and the Mac) — JPEG, PNG and MP4 files open on both. MP4 seeks and goes on after a pause on both (E02-REQ-30).
 - Decision: 2026-12-30 — video keeps `Cache-Control: no-store`, because it seeks on the iPhone with it (review B4).
-- Result: 2026-12-30 — in the author's last 20 file requests, every media request was a range with status 206, and Shelf stopped none early. They cover 57 MB of video in about 4 s. Not compared with the file's size, which was not recorded.
-- Open: the time from play to first frame (E02-REQ-31), the byte count against the file's size, and a film of over an hour with a seek at the end. No `.mov` was tried, because the author has none; its row in the type table stays.
+- Result: 2026-12-30 — in the author's last 20 file requests, every media request was a range with status 206, and Shelf stopped none early. They cover 57 MB of video in about 4 s. The file is about 229 MB (author's estimate), so seeking did not download all of it (E02-REQ-25).
+- Result: 2026-12-30 (author) — the MP4 started within 5 s on the iPhone and the Mac (E02-REQ-31).
+- Result: 2026-12-30 (author) — an MP4 with E-AC-3 sound, going by its file name, shows its picture in Chrome with the sound icon greyed out, and pauses in a background tab. See `deferred-work.md`.
+- Open: a film of over an hour with a seek at the end. No `.mov` was tried, because the author has none; its row in the type table stays.
