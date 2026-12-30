@@ -3,7 +3,7 @@ title: 'Shelf keeps a rotating audit log that survives failures'
 type: feature
 ticket: '12'
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: '9951bcb433e5738c65ec51e511a2c2ddcff7bc76'
 route: full
 route_source: auto

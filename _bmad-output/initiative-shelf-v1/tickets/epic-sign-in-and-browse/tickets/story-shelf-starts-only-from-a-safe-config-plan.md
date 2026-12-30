@@ -3,7 +3,7 @@ title: 'Shelf starts only from a safe config'
 type: feature
 ticket: '5'
 created: '2026-12-24'
-status: built
+status: done
 baseline_revision: '94428bd2637a58fcab36e67ab3a39a39b0c41bc5'
 route: full
 route_source: auto

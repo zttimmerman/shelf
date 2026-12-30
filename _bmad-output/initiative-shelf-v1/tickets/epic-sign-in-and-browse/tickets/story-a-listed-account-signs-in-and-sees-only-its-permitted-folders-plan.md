@@ -3,7 +3,7 @@ title: 'A listed account signs in and sees only its permitted folders'
 type: feature
 ticket: '6'
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: 'c3bc6a6aa0e17df83df003d400c725086b841da6'
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: 'Shelf runs as one container on Unraid 7'
 type: feature
 ticket: '7'
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: '5b058fd0847fc3d8e94fe31c99d92c3d85a0454c'
 route: full
 route_source: auto

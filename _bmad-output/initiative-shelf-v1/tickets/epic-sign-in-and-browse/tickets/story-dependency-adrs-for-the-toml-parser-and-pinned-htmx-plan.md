@@ -3,7 +3,7 @@ title: 'Dependency ADRs for the TOML parser and pinned htmx'
 type: chore
 ticket: '1'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: '5e5d6421b51876caff3b90fc9b132f8a5ac6124d'
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: 'The dev stack signs in through an identity stand-in that production neve
 type: feature
 ticket: '11'
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: '0dc4482970d55170a6c4706e7f94f1674eeb2801'
 route: full
 route_source: auto
