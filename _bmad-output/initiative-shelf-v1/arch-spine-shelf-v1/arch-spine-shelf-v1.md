@@ -67,6 +67,9 @@ flowchart TD
   app --> sess[session]
   app --> authz
   files --> vl[viewlink]
+  files --> ident
+  files --> authz
+  files --> reqlog
   app --> vl
   app --> media
   files --> media
@@ -95,9 +98,9 @@ flowchart TD
 | `authz` | Groups, rules, the route registry and the per-file check | INV-03, AD-3 |
 | `fsroot` | The only filesystem access: named roots on `os.Root`, path validation, Landlock | INV-01, INV-04, INV-12 |
 | `web` | App routes, `html/template` pages, CSRF and `Origin` checks, static assets | INV-06, INV-07 |
-| `content` | Files-port routes; serves bytes with the content headers; ignores cookies and identity headers | INV-05, AD-2 |
+| `content` | Files-port routes; serves bytes with the content headers; takes access only from a viewing link, never from a cookie or a login; runs the `identity` filter, so that only a trusted proxy names the source address | INV-05, INV-10, AD-2 |
 | `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
-| `media` | Image thumbnails ([ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)), the wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
+| `media` | The table of file types; image thumbnails ([ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)), the wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |
 | `reqlog` | The request log, request IDs and generic error answers | INV-14 |
 | `state` | All of Shelf's own files, in `/config/state` and nowhere else under `/config`: the audit log (`audit/`), the wasm compile cache and the thumbnail cache. Never receives a request-derived path | INV-01 exception |
@@ -309,14 +312,14 @@ erDiagram
 
 ## Contract index
 
-E01's three contracts are written. Each owning epic's `arch-epic` writes its contract; later epics link to it rather than copy it.
+E01's three contracts and E02's viewing link are written. Each owning epic's `arch-epic` writes its contract; later epics link to it rather than copy it.
 
 | Contract | Status | Owning epic | Used by |
 |---|---|---|---|
 | Config file schema (accounts, groups, rules, folders, ports) | [docs/config.md](../../../docs/config.md) | E01 | all |
 | Route registry and permission names | [docs/routes.md](../../../docs/routes.md) | E01 | all |
 | Audit entry format | [docs/audit.md](../../../docs/audit.md) | E01 | E04, E05 |
-| Viewing link format and lifetime | Rules set by the [viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md); format planned | E02 | E03, E04 |
+| Viewing link format and lifetime | [docs/viewing-links.md](../../../docs/viewing-links.md) | E02 | E03, E04 |
 | Media playlist and segment routes | Planned | E03 | E02 (the player) |
 
 ## Capability map

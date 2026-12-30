@@ -46,12 +46,13 @@ The app's authorizer (`internal/web`) runs these steps on every request to a rou
 
 An address with no route answers 404 without a sign-in.
 
-Sessions are in memory only, so a restart ends them all (AD-5). The cookie is `__Host-session`, with `HttpOnly; Secure; SameSite=Lax; Path=/`. A session ends after 1 hour without activity, and 12 hours after it began whatever happens. `session.Store.Activity` counts as activity for requests that carry no cookie, such as those on the files port.
+Sessions are in memory only, so a restart ends them all (AD-5). The cookie is `__Host-session`, with `HttpOnly; Secure; SameSite=Lax; Path=/`. A session ends after 1 hour without activity, and 12 hours after it began whatever happens. A request on the files port carries no session, but its [viewing link](viewing-links.md) counts as activity in the session that made it.
 
 ## Pages and errors
 
 - Every HTML response comes from `web.RenderPage`, which sets the status, `text/html` and `Cache-Control: no-store`. A test requests every registered route and runs the page check (`web/pagecheck`) on the HTML, so a new route needs a sample request there, and a new page needs sample data in `web/web_test.go`.
 - On the app listener every error, a panic included, goes through `reqlog.Error`, which sends the error page: the status text and the request ID. The cause is only in the log, under that ID.
+- **Names (threat I3).** A page puts a mark in a name in place of these characters: `�` for each control character, each character that changes the text direction and each byte that is not UTF-8, and `␣` for each space at either end. So `photo` + U+202E + `gpj.exe` does not look like `photoexe.jpg`. Nothing else is marked: zero-width characters and repeated spaces inside a name are not, so two names can still look alike. Every page marks file and folder names the same way, each name in a path by itself. Links keep the real name, and the search box keeps the query as it was typed.
 
 ## Changes (INV-07)
 
@@ -59,7 +60,7 @@ A change request needs exactly one `Origin` header equal to the app origin, port
 
 ## Listings
 
-A listing reads one directory, through `internal/fsroot`, on each request. It shows each entry's name, type, size and modified time. Subfolders link to their own page, and **Up** leads to the parent directory. File names are not links yet. Times are in UTC until `/static/shelf.js` turns them into the viewer's local time.
+A listing reads one directory, through `internal/fsroot`, on each request. It shows each entry's name, type, size and modified time. Subfolders link to their own page, files to their [detailed view](#the-detailed-view), and **Up** leads to the parent directory. Times are in UTC until `/static/shelf.js` turns them into the viewer's local time.
 
 **Order.** `?sort=` is `name`, `size` or `time`, and `&dir=` is `asc` or `desc`. A missing or unknown value is the default: by name, ascending. The links on a page keep the order that its address asks for.
 
@@ -93,7 +94,7 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 
 **Matching.** A name matches if it contains the query, whatever the case of either. Spaces around the query do not count. An accented letter can be stored as one character or as two, and the two forms do not match each other. A missing or empty query shows the page with its search box and reads nothing, so it does not say whether the directory exists.
 
-**Results.** Each one shows its name, its type and its location, which links to the listing of the directory it is in. A folder also links to its own listing. They are sorted by location, then by name. The searched directory itself is not a result.
+**Results.** Each one shows its name, its type and its location, which links to the listing of the directory it is in. A folder also links to its own listing, and a file to its [detailed view](#the-detailed-view). They are sorted by location, then by name. The searched directory itself is not a result.
 
 **Reading.** Every search walks the directories through `internal/fsroot`; there is no index. It reads them level by level, so what is near the start is found first. A search has the same access check, path rules and errors as a [listing](#listings).
 
@@ -106,6 +107,36 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 - `search canceled` (INFO): the browser went away, so the walk stopped. The request's status is then 503, which nobody received.
 - `search could not read some folders or links` (WARN): how many, and the first cause. A link counts if its name matches and its target could not be read, but not if it leads out or dangles, with the same exception as in a listing. The page says so too, and shows the other results. If it is the starting directory that cannot be read, the answer is 500, as for a listing.
 
+## The detailed view
+
+`GET /view/{folder}/{path...}` shows one file. The address is permanent. The page links to the file's folder, and `?sort=` and `&dir=` in the address are the [order](#listings) that link keeps. It has the same access check, path rules and errors as a listing: a bad path, a missing file, a directory or a special file, a link that leads out and a folder the account may not see all get the same 404. A file the server cannot open gets 500, with `view failed` and the cause in the log.
+
+What it shows depends on the file's type, which comes from the file name's extension and nothing else (`internal/media`, from the [table of file types](../_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md)):
+
+- **Images and SVG:** the picture, scaled to fit the page, from a new [viewing link](viewing-links.md). If the browser cannot show it, the page says so, and that loading the page again may help: the link may have ended.
+- **Everything else:** "Shelf cannot show this type", and no link. Video, audio and text come with later stories.
+
+## The files listener
+
+`GET /f/{link}` sends the file that a [viewing link](viewing-links.md) names. The link is the only proof of access: the listener reads no cookie and no login. It removes identity and forwarding headers from a peer that is not in `trusted_proxies`, as the app listener does (INV-10).
+
+**Headers (INV-05).** Every response of the files handler has these, errors and panics included:
+
+| Header | Value |
+|---|---|
+| `Content-Security-Policy` | `sandbox; default-src 'none'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Cache-Control` | `no-store` |
+| `Cross-Origin-Resource-Policy` | `same-site` |
+| `Content-Type`, `Content-Disposition` | a file's: from the table of file types, never from its contents. An error's: plain text, `inline` |
+
+An attachment also gives the file's name, quoted or encoded so that it cannot add or end a header.
+
+**Answers.** A file is sent with 200, from its start; there are no ranges yet. A response may take 60 seconds, the write limit of both listeners: Shelf then cuts it off, so a large file on a slow connection does not arrive whole. Story 2 of the view-media epic changes both. Everything else is one 404, byte for byte the same: a bad link, a path that is no longer a regular file, an address with no route, any method but GET and HEAD, and a file the server cannot read. Only a panic gets 500, with the request ID.
+
+**In the log.** `linked file could not be read` (ERROR) gives the cause under the request ID, never the link or the path. If reading fails after the file has begun, Shelf closes the connection, so that the browser cannot take the file for complete.
+
 ## Routes
 
 | Listener | Method | Pattern | Access | Change |
@@ -115,7 +146,7 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 | app | GET | `/browse/{folder}/{path...}`: the listing of a directory below it | `view` | no |
 | app | GET | `/search/{folder}`: a [search](#search) of the whole folder | `view` | no |
 | app | GET | `/search/{folder}/{path...}`: a search of a directory below its top | `view` | no |
+| app | GET | `/view/{folder}/{path...}`: the [detailed view](#the-detailed-view) of a file | `view` | no |
 | app | GET | `/healthz` | `public` | no |
 | app | GET | `/static/{name}` | `public` | no |
-
-The files listener has no routes yet: every request gets 404.
+| files | GET | `/f/{link}`: the [file](#the-files-listener) that a viewing link names | `viewing-link` | no |

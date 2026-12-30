@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -85,10 +86,10 @@ func TestListingRows(t *testing.T) {
 		{"/browse/media/Alpha", "Alpha", "folder", "", "2026-05-09T12:04:05Z", "2026-05-09 12:04 UTC"},
 		{"/browse/media/beta", "beta", "folder", "", "2026-05-05T12:04:05Z", "2026-05-05 12:04 UTC"},
 		{"/browse/media/zeta", "zeta", "folder", "", "2026-05-01T12:04:05Z", "2026-05-01 12:04 UTC"},
-		{"", "a.txt", "file", "1.5 kB", "2026-05-02T12:04:05Z", "2026-05-02 12:04 UTC"},
-		{"", "B.txt", "file", "20 B", "2026-05-03T12:04:05Z", "2026-05-03 12:04 UTC"},
-		{"", "b.txt", "file", "20 B", "2026-05-03T12:04:05Z", "2026-05-03 12:04 UTC"},
-		{"", "C.txt", "file", "3 B", "2026-05-04T12:04:05Z", "2026-05-04 12:04 UTC"},
+		{"/view/media/a.txt", "a.txt", "file", "1.5 kB", "2026-05-02T12:04:05Z", "2026-05-02 12:04 UTC"},
+		{"/view/media/B.txt", "B.txt", "file", "20 B", "2026-05-03T12:04:05Z", "2026-05-03 12:04 UTC"},
+		{"/view/media/b.txt", "b.txt", "file", "20 B", "2026-05-03T12:04:05Z", "2026-05-03 12:04 UTC"},
+		{"/view/media/C.txt", "C.txt", "file", "3 B", "2026-05-04T12:04:05Z", "2026-05-04 12:04 UTC"},
 		{"", "link", "link", "", "", ""},
 		{"", "pipe", "other", "", "2026-05-05T12:04:05Z", "2026-05-05 12:04 UTC"},
 	} {
@@ -158,8 +159,11 @@ func TestListingOrder(t *testing.T) {
 			if rec.Code != 200 || names(got) != c.want {
 				t.Fatalf("%d, order %q, want %q", rec.Code, names(got), c.want)
 			}
-			// Subfolders and Up keep the order (E01-REQ-24).
+			// Subfolders, files and Up keep the order (E01-REQ-24, E02-REQ-03).
 			for _, r := range got {
+				if r[2] == "file" && r[0] != "/view/media/sub/"+r[1]+c.keep {
+					t.Errorf("file link %q, want the end %q", r[0], c.keep)
+				}
 				if r[2] == "folder" && r[0] != "/browse/media/sub/"+r[1]+c.keep {
 					t.Errorf("subfolder link %q, want the end %q", r[0], c.keep)
 				}
@@ -200,7 +204,7 @@ func TestBadPaths(t *testing.T) {
 		`\`, `..\..\etc`, "%5c", "a%5cb", "..%5c", "..%5c..%5cetc", "C:%5c", "%5c%5cserver%5cshare",
 		"%ff", "a/%ff", "%c0%ae%c0%ae", "%c0%ae%c0%ae/etc/passwd", "..%c0%afetc", "%c1%9c", "%e0%80%ae%e0%80%ae/etc", "%f0%80%80%ae/etc", "%ed%a0%80",
 	} {
-		for _, path := range []string{"/browse/media/" + p, "/search/media/" + p + "?q=x", "/search/media/" + p} {
+		for _, path := range []string{"/browse/media/" + p, "/search/media/" + p + "?q=x", "/search/media/" + p, "/view/media/" + p} {
 			rec := e.do(request{login: alice, cookie: cookie, path: path})
 			if rec.Code != 404 || rec.Header().Get("Location") != "" {
 				t.Errorf("%q: %d, Location %q", path, rec.Code, rec.Header().Get("Location"))
@@ -208,7 +212,7 @@ func TestBadPaths(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"/..", "/%2e%2e", "/../etc", "/%2fetc", "/media%2f..%2fprivate", "//etc"} {
-		for _, path := range []string{"/browse" + p, "/search" + p + "?q=x"} {
+		for _, path := range []string{"/browse" + p, "/search" + p + "?q=x", "/view" + p} {
 			if rec := e.do(request{login: alice, cookie: cookie, path: path}); rec.Code != 404 {
 				t.Errorf("%q: %d", path, rec.Code)
 			}
@@ -247,11 +251,14 @@ func TestLookAlikePaths(t *testing.T) {
 	}
 }
 
-// TestHardNames: every name is shown, escaped, and a folder's link opens
-// exactly that folder (threat I3).
+// TestHardNames: every name is shown, escaped, with what cannot be seen marked.
+// A folder's link opens exactly that folder, and a file's that file (threat I3).
 func TestHardNames(t *testing.T) {
 	e := newEnv(t, "")
 	cookie := e.signIn(t, alice)
+	marked := map[string]string{
+		"new\nline": "new\uFFFDline", "tab\t": "tab\uFFFD", "\u202egpj.exe": "\uFFFDgpj.exe", " ": "\u2423",
+	}
 	for _, n := range []string{
 		"plain", "with space", "q?x=1", "hash#1", "per%cent", "%2e%2e", "a&b=c;d", "plus+", "quote'\"", "ünï", "new\nline", "tab\t", ":", "javascript:alert(1)",
 		`<img src=x onerror=alert(1)>.jpg`, "\u202egpj.exe", "...", " ", "~", "*", "@", "$", ",",
@@ -260,9 +267,11 @@ func TestHardNames(t *testing.T) {
 			"media/sub":      {{Name: n, Kind: fsroot.Dir, ModTime: at(1)}, {Name: n, Kind: fsroot.File, ModTime: at(1)}},
 			"media/sub/" + n: {},
 		}
+		e.files.regular = []string{"media/sub/" + n}
+		want := cmp.Or(marked[n], n)
 		body := e.do(request{login: alice, cookie: cookie, path: "/browse/media/sub?sort=time&dir=desc"}).Body.String()
 		got := rows(t, body)
-		if len(got) != 2 || got[0][1] != n || got[1][1] != n || got[1][0] != "" {
+		if len(got) != 2 || got[0][1] != want || got[1][1] != want {
 			t.Errorf("%q: rows %q", n, got)
 			continue
 		}
@@ -274,10 +283,18 @@ func TestHardNames(t *testing.T) {
 		if p := pagecheck.Check(rec.Body.String()); len(p) > 0 {
 			t.Errorf("%q: page check: %q", n, p)
 		}
+		e.files.calls = nil
+		rec = e.do(request{login: alice, cookie: cookie, path: got[1][0]})
+		if rec.Code != 200 || !slices.Equal(e.files.calls, []string{"open media/sub/" + n}) {
+			t.Errorf("%q: its link %q answers %d and opens %q", n, got[1][0], rec.Code, e.files.calls)
+		}
+		if p := pagecheck.Check(rec.Body.String()); len(p) > 0 {
+			t.Errorf("%q: page check of the view: %q", n, p)
+		}
 	}
 
 	// No address can hold these names, so they have no link.
-	e.files.dirs = map[string][]fsroot.Entry{"media/.": {{Name: "bad\xff<b>", Kind: fsroot.Dir}, {Name: `back\slash`, Kind: fsroot.Dir}}}
+	e.files.dirs = map[string][]fsroot.Entry{"media/.": {{Name: "bad\xff<b>", Kind: fsroot.File}, {Name: `back\slash`, Kind: fsroot.File}}}
 	got := rows(t, e.do(request{login: alice, cookie: cookie, path: "/browse/media"}).Body.String())
 	if len(got) != 2 || got[0][0] != "" || got[0][1] != `back\slash` || got[1][0] != "" || got[1][1] != "bad\uFFFD<b>" {
 		t.Errorf("names with no address: %q", got)

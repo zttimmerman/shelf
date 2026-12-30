@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">
+<style>.styled { fill: #00ff00 }</style>
+<rect width="100" height="100" fill="#0000ff"/>
+<rect class="styled" x="100" width="100" height="100"/>
+<rect style="fill: #00ff00" x="200" width="100" height="100"/>
+</svg>

@@ -20,6 +20,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/viewlink"
 	"github.com/zttimmerman/shelf/web/pagecheck"
 )
 
@@ -81,6 +82,7 @@ access = "modify"
 type env struct {
 	h        http.Handler
 	sessions *session.Store
+	links    *viewlink.Links
 	clock    time.Time
 	reads    int // of the clock by the store
 	log      bytes.Buffer
@@ -91,9 +93,11 @@ type env struct {
 
 // fakeLister lists what it is given and notes every call.
 type fakeLister struct {
-	dirs  map[string][]fsroot.Entry // by folder and path, as "media/a/b" or "media/."
-	err   error
-	calls []string
+	dirs    map[string][]fsroot.Entry // by folder and path, as "media/a/b" or "media/."
+	regular []string                  // the files that open, as "media/a/b.jpg"
+	open    int                       // how many of them are open
+	err     error
+	calls   []string
 
 	// A listing has the entries in dirs, and the rest from listing. A search
 	// finds what is in found that matches. during is called first, if set, and
@@ -123,6 +127,24 @@ func (f *fakeLister) Search(ctx context.Context, folder, path string, limit int,
 	return out, f.err
 }
 
+func (f *fakeLister) Open(folder, path string) (*fsroot.Contents, error) {
+	f.calls = append(f.calls, "open "+folder+"/"+path)
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case !slices.Contains(f.regular, folder+"/"+path):
+		return nil, fsroot.ErrNotFound
+	}
+	f.open++
+	return &fsroot.Contents{ReadCloser: closer{f}}, nil
+}
+
+// closer is the contents of a file that no page may read.
+type closer struct{ f *fakeLister }
+
+func (closer) Read([]byte) (int, error) { panic("the app listener reads a file's contents") }
+func (c closer) Close() error           { c.f.open--; return nil }
+
 func (f *fakeLister) List(ctx context.Context, folder, path string, limit int) (fsroot.Listing, error) {
 	f.limit = limit
 	f.calls = append(f.calls, folder+"/"+path)
@@ -145,9 +167,10 @@ func newEnv(t *testing.T, extra string, routes ...authz.Route) *env {
 	t.Helper()
 	e := &env{clock: time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)}
 	e.sessions = session.NewStore(func() time.Time { e.reads++; return e.clock })
+	e.links = viewlink.New(e.sessions)
 	log := reqlog.New(&e.log)
 	c := parse(t, extra+rules)
-	o := Options{Config: c, Sessions: e.sessions, Folders: &e.files, Log: log, Audit: func(x audit.Entry) error {
+	o := Options{Config: c, Sessions: e.sessions, Links: e.links, Folders: &e.files, Log: log, Audit: func(x audit.Entry) error {
 		if e.auditErr != nil {
 			return e.auditErr
 		}
@@ -338,7 +361,7 @@ func TestRefusedIdentities(t *testing.T) {
 						t.Error("a refusal set a cookie")
 					}
 					e.wantEntries(t, c.entry)
-					if cookie != "" && e.sessions.Activity(cookie) {
+					if _, ok := e.sessions.Resume(cookie, alice); ok {
 						t.Error("alice's session outlived a request that was not hers")
 					}
 				}
@@ -374,7 +397,7 @@ func TestFixation(t *testing.T) {
 		if id := sessionCookie(t, rec); id == "" || id == chosen {
 			t.Error("the chosen session ID was not replaced")
 		}
-		if e.sessions.Activity(chosen) {
+		if _, ok := e.sessions.Resume(chosen, alice); ok {
 			t.Error("the chosen session ID became valid")
 		}
 	}
@@ -490,6 +513,7 @@ func TestHomeListsPermittedFolders(t *testing.T) {
 func TestHiddenFolderLooksMissing(t *testing.T) {
 	e := newEnv(t, "")
 	e.files.dirs = map[string][]fsroot.Entry{"private/sub": {{Name: "secret", Kind: fsroot.File}}}
+	e.files.regular = []string{"private/a.jpg"}
 	cookie := e.signIn(t, bob)
 	var answers []string
 	for _, path := range []string{
@@ -498,6 +522,8 @@ func TestHiddenFolderLooksMissing(t *testing.T) {
 		"/browse/media/none", "/browse/media/%ff", "/browse/media/", "/browse/media/a/../b", // bob's folder
 		"/search/private?q=secret", "/search/undefined?q=secret", "/search/private/sub?q=secret", "/search/private?q=", "/search/private/%ff?q=x",
 		"/search/media/none?q=x", "/search/media/%ff?q=x", "/search/media/?q=x", "/search/Media?q=x",
+		"/view/private/a.jpg", "/view/undefined/a.jpg", "/view/Media/a.jpg", "/view/private/%ff", "/view/media", "/view/private",
+		"/view/media/none.jpg", "/view/media/%ff", "/view/media/", "/view/media/a/../b", "/view/media/.",
 	} {
 		rec := e.do(request{login: bob, cookie: cookie, path: path})
 		id := e.lastID(t)
@@ -513,7 +539,7 @@ func TestHiddenFolderLooksMissing(t *testing.T) {
 			t.Errorf("answers differ:\n%s\n%s", answers[0], a)
 		}
 	}
-	if want := []string{"media/none", "search media/none"}; !slices.Equal(e.files.calls, want) {
+	if want := []string{"media/none", "search media/none", "open media/none.jpg"}; !slices.Equal(e.files.calls, want) {
 		t.Errorf("fsroot was asked for %q, want %q", e.files.calls, want)
 	}
 }
@@ -628,6 +654,7 @@ var routeSamples = map[string]string{
 	"GET /search/{folder}":           "/search/media?q=x",
 	"GET /search/{folder}/{path...}": "/search/media/sub?q=x",
 	"GET /static/{name}":             "/static/shelf.css",
+	"GET /view/{folder}/{path...}":   "/view/media/sub/a.jpg",
 }
 
 // TestEveryRoutePassesPageCheck requests every route. HTML that does not come
@@ -635,6 +662,7 @@ var routeSamples = map[string]string{
 func TestEveryRoutePassesPageCheck(t *testing.T) {
 	e := newEnv(t, "")
 	e.files.dirs = map[string][]fsroot.Entry{"media/sub": {{Name: "x", Kind: fsroot.Dir}}}
+	e.files.regular = []string{"media/sub/a.jpg"}
 	pages := 0
 	for _, r := range Routes(Options{Config: parse(t, rules)}).Routes() {
 		key := r.Method + " " + r.Pattern
@@ -655,8 +683,8 @@ func TestEveryRoutePassesPageCheck(t *testing.T) {
 			}
 		}
 	}
-	if pages < 5 {
-		t.Errorf("%d HTML pages checked, want the home, folder, subfolder and two search pages at least", pages)
+	if pages < 6 {
+		t.Errorf("%d HTML pages checked, want the home, folder, subfolder, two search pages and the view at least", pages)
 	}
 }
 
@@ -667,7 +695,7 @@ func TestNoSecretsAfterSignIn(t *testing.T) {
 	w := audit.Open(t.TempDir(), log)
 	defer func() { _ = w.Close() }()
 	store := session.NewStore(time.Now)
-	h, err := Handler(Options{Config: parse(t, rules), Sessions: store, Audit: w.Write, Folders: &fakeLister{}, Log: log})
+	h, err := Handler(Options{Config: parse(t, rules), Sessions: store, Links: viewlink.New(store), Audit: w.Write, Folders: &fakeLister{regular: []string{"media/a.jpg"}}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,13 +708,16 @@ func TestNoSecretsAfterSignIn(t *testing.T) {
 	bodies := ""
 	for _, q := range []request{
 		{login: alice, cookie: id}, {login: alice, cookie: id, path: "/browse/media"}, {login: alice, cookie: id, path: "/browse/none"},
-		{login: alice, cookie: id, path: "/search/media?q=x"},
+		{login: alice, cookie: id, path: "/search/media?q=x"}, {login: alice, cookie: id, path: "/view/media/a.jpg"},
 		{login: alice, cookie: id, path: "/" + id}, {login: bob, cookie: id},
 	} {
 		bodies += e.do(q).Body.String()
 	}
 	if !strings.Contains(buf.String(), `"action":"sign-in"`) {
 		t.Fatalf("no sign-in in the log: %s", &buf)
+	}
+	if link := linkOf(t, bodies); link == "" || strings.Contains(buf.String(), link[len(link)-12:]) || strings.Contains(buf.String(), s.Link) {
+		t.Error("no viewing link on a page, or a part of one is in a log line")
 	}
 	for _, secret := range []string{id, s.CSRF, session.CookieName} {
 		if strings.Contains(buf.String(), secret) || strings.Contains(bodies, secret) {

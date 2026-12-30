@@ -10,16 +10,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	assets "github.com/zttimmerman/shelf/web"
 )
 
-// Lister reads named folders: one directory, or a search of everything below
-// one. *fsroot.Roots is the real one.
-type Lister interface {
+// Folders reads named folders: one directory, a search of everything below one,
+// or a file. *fsroot.Roots is the real one.
+type Folders interface {
 	List(ctx context.Context, folder, path string, limit int) (fsroot.Listing, error)
 	Search(ctx context.Context, folder, path string, limit int, match func(name string) bool) (fsroot.Found, error)
+	Open(folder, path string) (*fsroot.Contents, error)
 }
 
 // The limits of one listing.
@@ -143,12 +146,15 @@ func (o order) sort(entries []fsroot.Entry) {
 
 // browsePath is the escaped address of a directory's page. p is a valid path in
 // the folder, or "." for the folder itself.
-func browsePath(folder, p string) string { return dirPath("/browse/", folder, p) }
+func browsePath(folder, p string) string { return pagePath("/browse/", folder, p) }
 
 // searchPath is the escaped address of a search of the same directory.
-func searchPath(folder, p string) string { return dirPath("/search/", folder, p) }
+func searchPath(folder, p string) string { return pagePath("/search/", folder, p) }
 
-func dirPath(route, folder, p string) string {
+// viewPath is the escaped address of a file's detailed view.
+func viewPath(folder, p string) string { return pagePath("/view/", folder, p) }
+
+func pagePath(route, folder, p string) string {
 	// PathEscape, because html/template leaves ? and # in a path alone.
 	out := route + url.PathEscape(folder)
 	if p == "." {
@@ -164,18 +170,23 @@ func dirPath(route, folder, p string) string {
 func folderData(folder, p string, o order, entries []fsroot.Entry) assets.FolderData {
 	o.sort(entries)
 	page := browsePath(folder, p)
-	d := assets.FolderData{Name: folder, Search: assets.SearchForm{Action: searchPath(folder, p)}, Columns: []assets.Column{
+	d := assets.FolderData{Name: shown(folder), Search: assets.SearchForm{Action: searchPath(folder, p)}, Columns: []assets.Column{
 		o.column("Name", byName, page), {Name: "Type"}, o.column("Size", bySize, page), o.column("Modified", byTime, page),
 	}}
 	if p != "." {
-		d.Path = p
+		d.Path = shownPath(p)
 		d.Up = browsePath(folder, path.Dir(p)) + o.query()
 	}
 	for _, e := range entries {
 		x := assets.Entry{Name: shown(e.Name), Kind: string(e.Kind)}
 		// A name that no valid path can hold is shown without a link.
-		if e.Kind == fsroot.Dir && fsroot.ValidPath(e.Name) {
-			x.Path = browsePath(folder, path.Join(p, e.Name)) + o.query()
+		if self := path.Join(p, e.Name); fsroot.ValidPath(e.Name) {
+			switch e.Kind {
+			case fsroot.Dir:
+				x.Path = browsePath(folder, self) + o.query()
+			case fsroot.File:
+				x.Path = viewPath(folder, self) + o.query()
+			}
 		}
 		if e.Kind == fsroot.File {
 			x.Size = sizeText(e.Size)
@@ -189,9 +200,47 @@ func folderData(folder, p string, o order, entries []fsroot.Entry) assets.Folder
 	return d
 }
 
-// shown is a name or a query as a page shows it. html/template escapes markup,
-// but passes invalid UTF-8 on.
-func shown(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+// The marks in a name for some of what a reader could not see.
+const (
+	hiddenMark = '\uFFFD' // a control or text-direction character, or a byte that is not UTF-8
+	spaceMark  = "\u2423" // a space at either end
+)
+
+// shown is a name as a page shows it, with those marks: without them,
+// photo\u202Egpj.exe would look like photoexe.jpg (threat I3). Zero-width
+// characters and repeated spaces inside a name are not marked, so two names can
+// still look alike. html/template escapes markup, but nothing else.
+func shown(name string) string {
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return hiddenMark
+		}
+		return r // Map turns each bad byte into U+FFFD itself
+	}, name)
+	space := func(r rune) bool { return unicode.Is(unicode.Zs, r) }
+	rest := strings.TrimLeftFunc(s, space)
+	inner := strings.TrimRightFunc(rest, space)
+	marks := func(spaces string) string { return strings.Repeat(spaceMark, utf8.RuneCountInString(spaces)) }
+	return marks(s[:len(s)-len(rest)]) + inner + marks(rest[len(inner):])
+}
+
+// shownPath is a path as a page shows it, with each name in it marked.
+func shownPath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, name := range parts {
+		parts[i] = shown(name)
+	}
+	return strings.Join(parts, "/")
+}
+
+// shownPlace is a directory in a folder, or the folder itself, as a page shows
+// it.
+func shownPlace(folder, dir string) string {
+	if dir == "." {
+		return shown(folder)
+	}
+	return shown(folder) + "/" + shownPath(dir)
+}
 
 // sizeText is a size in decimal units, as disk makers count: 1 kB is 1000 B.
 func sizeText(n int64) string {

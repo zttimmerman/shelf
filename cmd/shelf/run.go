@@ -17,6 +17,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/viewlink"
 	"github.com/zttimmerman/shelf/internal/web"
 )
 
@@ -96,20 +97,9 @@ func run(ctx context.Context, log *slog.Logger, load loader, at paths, restrict 
 		return errRefused
 	}
 
-	appHandler, err := web.Handler(web.Options{
-		Config:   cfg,
-		Sessions: session.NewStore(time.Now),
-		Audit:    auditLog.Write,
-		Folders:  roots,
-		Log:      log,
-	})
+	sessions := session.NewStore(time.Now)
+	servers, err := newServers(cfg, roots, auditLog.Write, sessions, viewlink.New(sessions), log)
 	if err != nil {
-		log.Error("route audit failed", "listener", "app", "error", err.Error())
-		return errRefused
-	}
-	filesHandler, err := content.Handler()
-	if err != nil {
-		log.Error("route audit failed", "listener", "files", "error", err.Error())
 		return errRefused
 	}
 
@@ -125,10 +115,6 @@ func run(ctx context.Context, log *slog.Logger, load loader, at paths, restrict 
 		return errRefused
 	}
 
-	servers := []*http.Server{
-		newServer(log, "app", web.ErrorPage, appHandler),
-		newServer(log, "files", nil, filesHandler),
-	}
 	failed := make(chan error, len(servers))
 	for i, ln := range []net.Listener{appLn, filesLn} {
 		go func() { failed <- servers[i].Serve(ln) }()
@@ -227,6 +213,38 @@ const listenHost = "127.0.0.2"
 func listen(ctx context.Context, port int) (net.Listener, error) {
 	var lc net.ListenConfig
 	return lc.Listen(ctx, "tcp4", net.JoinHostPort(listenHost, strconv.Itoa(port)))
+}
+
+// newServers returns the app and the files listener's server, in that order. The
+// app mints viewing links, and the files listener checks them against the same
+// sessions. newServers logs every error it returns.
+func newServers(cfg *config.Config, roots *fsroot.Roots, record func(audit.Entry) error, sessions *session.Store, links *viewlink.Links, log *slog.Logger) ([]*http.Server, error) {
+	app, err := web.Handler(web.Options{
+		Config:   cfg,
+		Sessions: sessions,
+		Links:    links,
+		Audit:    record,
+		Folders:  roots,
+		Log:      log,
+	})
+	if err != nil {
+		log.Error("route audit failed", "listener", "app", "error", err.Error())
+		return nil, err
+	}
+	files, err := content.Handler(content.Options{
+		Trusted: cfg.TrustedProxies,
+		Links:   links,
+		Files:   roots,
+		Log:     log,
+	})
+	if err != nil {
+		log.Error("route audit failed", "listener", "files", "error", err.Error())
+		return nil, err
+	}
+	return []*http.Server{
+		newServer(log, "app", web.ErrorPage, app),
+		newServer(log, "files", content.ErrorPage, files),
+	}, nil
 }
 
 func newServer(log *slog.Logger, name string, page reqlog.ErrorPage, h http.Handler) *http.Server {

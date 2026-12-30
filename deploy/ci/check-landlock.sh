@@ -95,7 +95,7 @@ release_binary() {
 	fi
 
 	page=$(curl -sS --noproxy '*' --max-time 10 -w '\nstatus %{http_code}\n' -H 'Tailscale-User-Login: alice@example.com' "http://127.0.0.2:$app/browse/media" 2>&1)
-	if [[ $page == *$'\nstatus 200' && $page == *'<td>hello.txt</td><td>file</td><td>6 B</td>'* && $page == *'href="/browse/media/subfolder"'* ]]; then
+	if [[ $page == *$'\nstatus 200' && $page == *'<td><a href="/view/media/hello.txt">hello.txt</a></td><td>file</td><td>6 B</td>'* && $page == *'href="/browse/media/subfolder"'* ]]; then
 		ok "Shelf lists the folder"
 	else
 		fail "Shelf does not list the folder: $page"

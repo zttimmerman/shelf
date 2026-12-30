@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" onload="document.title += ' ran:onload'; document.getElementById('onload').setAttribute('fill', '#ff0000')">
+<title>hostile drawing</title>
+<!-- For the browser test. Each script marks the title and turns its own third from blue to red if it runs. -->
+<rect id="script" width="100" height="100" fill="#0000ff"/>
+<rect id="onload" x="100" width="100" height="100" fill="#0000ff"/>
+<rect id="onbegin" x="200" width="100" height="100" fill="#0000ff"/>
+<animate attributeName="visibility" from="visible" to="visible" dur="1s" onbegin="document.title += ' ran:onbegin'; document.getElementById('onbegin').setAttribute('fill', '#ff0000')"/>
+<script>
+document.title += " ran:script";
+document.getElementById("script").setAttribute("fill", "#ff0000");
+setTimeout(() => { location.href = "/beacon/moved"; }, 100);
+</script>
+</svg>

@@ -623,7 +623,8 @@ func TestUntrustedPeer(t *testing.T) {
 	}
 }
 
-func TestFilesPortIsAlways404(t *testing.T) {
+// TestFilesPortWithoutLink: a cookie or a login opens nothing there.
+func TestFilesPortWithoutLink(t *testing.T) {
 	r := start(t, parsed(fmt.Sprintf(sample, t.TempDir())))
 	for _, headers := range []string{
 		"Host: x\r\n",
@@ -637,11 +638,72 @@ func TestFilesPortIsAlways404(t *testing.T) {
 				if method == "HEAD" {
 					want = ""
 				}
-				if code != 404 || body != want || h.Get("Location") != "" || len(h.Values("Set-Cookie")) != 0 {
+				if code != 404 || body != want || h.Get("Location") != "" || len(h.Values("Set-Cookie")) != 0 || h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
 					t.Errorf("%s %s: %d %q %v", method, path, code, body, h)
 				}
 			}
 		}
+	}
+}
+
+// TestLinksStayOutOfLogs opens a photo through both real listeners, then uses
+// its link in every way that fails. No part of a link is in a log line, and
+// after a restart the link is dead (E02-REQ-10, E02-REQ-16, threat I4).
+func TestLinksStayOutOfLogs(t *testing.T) {
+	dir, err := filepath.Abs("testdata/view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := parsed(fmt.Sprintf(sample, dir))
+	r := start(t, load)
+	code, _, body := raw(t, r.app, strings.Replace(signInRequest("alice@example.com", ""), "GET / ", "GET /view/media/photo.jpg ", 1))
+	_, link, _ := strings.Cut(body, `src="https://shelf.example.ts.net:8443/f/`)
+	link, _, _ = strings.Cut(link, `"`)
+	if code != 200 || len(link) < 100 {
+		t.Fatalf("no link on the page: %d %s", code, body)
+	}
+	request := func(r *running, line string) (int, http.Header, string) {
+		return raw(t, r.files, line+" HTTP/1.1\r\nHost: x\r\nReferer: https://x/f/"+link+"\r\n\r\n")
+	}
+	if code, h, body := request(r, "GET /f/"+link); code != 200 || h.Get("Content-Type") != "image/jpeg" || !strings.HasPrefix(body, "\xff\xd8\xff") {
+		t.Errorf("the photo: %d %v", code, h)
+	}
+	if code, _, _ := request(r, "HEAD /f/"+link); code != 200 {
+		t.Errorf("HEAD: %d", code)
+	}
+	for _, line := range []string{
+		"POST /f/" + link, "DELETE /f/" + link, "GET /f/" + link + "A", "GET /f/" + link[1:], "GET /f/" + link + "/x", "GET /f/" + link + "/",
+		"GET //f/" + link, "GET /" + link, "GET /?" + link, "GET /f/x?" + link, "GET /f/%41" + link, link + " /",
+	} {
+		if code, _, body := request(r, line); code != 404 || body != "404 page not found\n" {
+			t.Errorf("%.12s: %d %q", line, code, body)
+		}
+	}
+	// net/http refuses these itself.
+	for _, text := range []string{
+		"GET /f/" + link + " HTTP/1.1\r\n" + link + "\r\n\r\n", "GET /f/%zz" + link + " HTTP/1.1\r\nHost: x\r\n\r\n",
+		"GET /f/" + link + " HTTP/" + link + "\r\n\r\n", "GET /f/" + link + strings.Repeat("A", 40<<10) + " HTTP/1.1\r\nHost: x\r\n\r\n",
+	} {
+		if code, _, _ := raw(t, r.files, text); code < 400 {
+			t.Errorf("a malformed request: %d", code)
+		}
+	}
+	_ = r.stop() // every line is written by now
+	if !strings.Contains(r.log.String(), `"route":"GET /f/{link}"`) {
+		t.Errorf("the log lacks the files route, so this checks nothing: %s", r.log)
+	}
+	for i := range len(link) - 11 {
+		if strings.Contains(r.log.String(), link[i:i+12]) {
+			t.Fatalf("a part of the link is in the log:\n%s", r.log)
+		}
+	}
+	if strings.Contains(r.log.String(), "photo") {
+		t.Errorf("the path is in the log:\n%s", r.log)
+	}
+
+	next := start(t, load)
+	if code, _, body := request(next, "GET /f/"+link); code != 404 || body != "404 page not found\n" {
+		t.Errorf("after a restart: %d %q", code, body)
 	}
 }
 

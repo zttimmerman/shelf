@@ -95,12 +95,14 @@ func foldRune(r rune) rune {
 // by name.
 func searchData(folder, p, query string, matches []fsroot.Match) assets.SearchData {
 	d := assets.SearchData{
-		Name:   folder,
+		Name:   shown(folder),
 		Browse: browsePath(folder, p),
-		Search: assets.SearchForm{Action: searchPath(folder, p), Query: shown(query)},
+		// The query is as typed, but valid UTF-8. It is not marked: the box sends
+		// it again, and a mark would then be searched for.
+		Search: assets.SearchForm{Action: searchPath(folder, p), Query: strings.ToValidUTF8(query, "\uFFFD")},
 	}
 	if p != "." {
-		d.Path = p
+		d.Path = shownPath(p)
 	}
 	// place is a directory as a sort key. The top is first. NUL is in no name
 	// and sorts before all that is, so what is below a/b comes before a/b c.
@@ -116,15 +118,17 @@ func searchData(folder, p, query string, matches []fsroot.Match) assets.SearchDa
 			cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Name, b.Name))
 	})
 	for _, m := range matches {
-		x := assets.Result{Name: shown(m.Name), Kind: string(m.Kind), Dir: folder}
-		if m.Dir != "." {
-			x.Dir += "/" + shown(m.Dir)
-		}
+		x := assets.Result{Name: shown(m.Name), Kind: string(m.Kind), Dir: shownPlace(folder, m.Dir)}
 		// A path that no address can hold is shown without a link.
 		if fsroot.ValidPath(m.Dir) {
 			x.DirPath = browsePath(folder, m.Dir)
-			if self := path.Join(m.Dir, m.Name); m.Kind == fsroot.Dir && fsroot.ValidPath(self) {
-				x.Path = browsePath(folder, self)
+			if self := path.Join(m.Dir, m.Name); fsroot.ValidPath(self) {
+				switch m.Kind {
+				case fsroot.Dir:
+					x.Path = browsePath(folder, self)
+				case fsroot.File:
+					x.Path = viewPath(folder, self)
+				}
 			}
 		}
 		d.Results = append(d.Results, x)

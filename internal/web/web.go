@@ -12,6 +12,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/config"
 	"github.com/zttimmerman/shelf/internal/identity"
 	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/viewlink"
 	assets "github.com/zttimmerman/shelf/web"
 )
 
@@ -19,14 +20,16 @@ import (
 type Options struct {
 	Config   *config.Config
 	Sessions *session.Store
+	Links    *viewlink.Links         // for the same Sessions, and shared with the files listener
 	Audit    func(audit.Entry) error // an error means nothing was recorded
-	Folders  Lister
+	Folders  Folders
 	Log      *slog.Logger
 }
 
 // Routes returns the app listener's route registry.
 func Routes(o Options) *authz.Registry {
-	a := &auth{grants: authz.NewGrants(o.Config), sessions: o.Sessions, audit: o.Audit, folders: o.Folders, log: o.Log}
+	a := &auth{grants: authz.NewGrants(o.Config), sessions: o.Sessions, links: o.Links, filesOrigin: o.Config.FilesOrigin(),
+		audit: o.Audit, folders: o.Folders, log: o.Log}
 	g := authz.NewApp(authz.Options{
 		ReadOnly:  o.Config.ReadOnly,
 		Authorize: a.authorize,
@@ -37,6 +40,7 @@ func Routes(o Options) *authz.Registry {
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/browse/{folder}/{path...}", Access: authz.View, Handler: below(a.list)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/search/{folder}", Access: authz.View, Handler: top(a.search)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/search/{folder}/{path...}", Access: authz.View, Handler: below(a.search)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/view/{folder}/{path...}", Access: authz.View, Handler: below(a.view)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: "/healthz", Access: authz.Public, Handler: http.HandlerFunc(healthz)})
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: assets.StaticPrefix + "{name}", Access: authz.Public, Handler: assets.StaticHandler()})
 	return g
