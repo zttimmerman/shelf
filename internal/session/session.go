@@ -21,12 +21,13 @@ const (
 // only over HTTPS, for this host and for the whole site.
 const CookieName = "__Host-session"
 
-// Session is a copy of one session. ID and CSRF are secrets: they never go in
-// a log line (INV-14).
+// Session is a copy of one session. ID and CSRF are secrets. They and
+// Link never go in a log line (INV-14).
 type Session struct {
 	ID    string
 	Login string
 	CSRF  string // the token every change request must carry (INV-07)
+	Link  string // names the session in its viewing links, and works nowhere else
 
 	created, used time.Time
 }
@@ -63,6 +64,7 @@ type Store struct {
 
 	mu       sync.Mutex
 	sessions map[string]Session // by ID
+	links    map[string]string  // the ID of the session with this Link
 }
 
 // NewStore returns an empty store. now is the clock, time.Now outside tests.
@@ -71,6 +73,7 @@ func NewStore(now func() time.Time) *Store {
 		// Round drops the monotonic reading, which stops while the host sleeps.
 		now:      func() time.Time { return now().Round(0) },
 		sessions: map[string]Session{},
+		links:    map[string]string{},
 	}
 }
 
@@ -80,14 +83,21 @@ func (s *Store) Create(login string) Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	for id, x := range s.sessions {
+	for _, x := range s.sessions {
 		if x.ended(now) {
-			delete(s.sessions, id)
+			s.end(x)
 		}
 	}
-	n := Session{ID: token(), Login: login, CSRF: token(), created: now, used: now}
+	n := Session{ID: token(), Login: login, CSRF: token(), Link: token(), created: now, used: now}
 	s.sessions[n.ID] = n
+	s.links[n.Link] = n.ID
 	return n
+}
+
+// end removes a session. The caller holds the mutex.
+func (s *Store) end(x Session) {
+	delete(s.sessions, x.ID)
+	delete(s.links, x.Link)
 }
 
 // Resume returns the active session with this ID, and counts as activity. If
@@ -97,20 +107,23 @@ func (s *Store) Resume(id, login string) (Session, bool) {
 	defer s.mu.Unlock()
 	x, ok := s.touch(id)
 	if ok && x.Login != login {
-		delete(s.sessions, id)
+		s.end(x)
 		return Session{}, false
 	}
 	return x, ok
 }
 
-// Activity counts as activity in the session, and reports whether it is still
-// active. It extends the idle limit, never the absolute one. Requests on the
-// files port use it to keep a session alive while a video plays (viewing links
-// ADR).
-func (s *Store) Activity(id string) bool {
+// Activity counts as activity in the session with this Link, and reports
+// whether it is still active. It extends the idle limit, never the absolute one.
+// Requests on the files port use it to keep a session alive while a video plays
+// (viewing links ADR).
+func (s *Store) Activity(link string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.touch(id)
+	id, ok := s.links[link]
+	if ok {
+		_, ok = s.touch(id)
+	}
 	return ok
 }
 
@@ -123,7 +136,7 @@ func (s *Store) touch(id string) (Session, bool) {
 	}
 	now := s.now()
 	if x.ended(now) {
-		delete(s.sessions, id)
+		s.end(x)
 		return Session{}, false
 	}
 	x.used = now

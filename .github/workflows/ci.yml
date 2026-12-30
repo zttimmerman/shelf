@@ -74,6 +74,12 @@ jobs:
       # the seeds.
       - name: Fuzz the path rules and fsroot
         run: go test -run '^$' -fuzz '^FuzzList$' -fuzztime 30s ./internal/fsroot
+      # Random text as a viewing link, and random fields behind a good signature.
+      - name: Fuzz the viewing links
+        run: go test -run '^$' -fuzz '^FuzzVerify$' -fuzztime 30s ./internal/viewlink
+      # The Chrome and chromedriver that the runner already has.
+      - name: No script in a user's file runs in Chrome
+        run: deploy/ci/check-browser.sh
       # The development identity stand-in is a module of its own.
       - name: Stand-in module, go mod tidy -diff
         working-directory: deploy/dev/standin

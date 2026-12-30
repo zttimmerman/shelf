@@ -140,6 +140,7 @@ const (
 	PageHome   = "home"   // HomeData
 	PageFolder = "folder" // FolderData
 	PageSearch = "search" // SearchData
+	PageView   = "view"   // ViewData
 	PageError  = "error"  // ErrorData
 )
 
@@ -176,8 +177,8 @@ type Column struct {
 	Sorted string
 }
 
-// Entry is one row of the listing. Path is a folder's page, and is empty for
-// anything that has none. Size, Time and TimeText are empty where Shelf does
+// Entry is one row of the listing. Path is a folder's or a file's page, and is
+// empty for anything that has none. Size, Time and TimeText are empty where Shelf does
 // not know them or does not show them.
 type Entry struct {
 	Name     string
@@ -206,8 +207,8 @@ type SearchData struct {
 	Results []Result
 }
 
-// Result is one row of the results. Path is a folder's own page, and is empty
-// for anything that has none. Dir is the directory it is in, with the folder's
+// Result is one row of the results. Path is a folder's or a file's own page,
+// and is empty for anything that has none. Dir is the directory it is in, with the folder's
 // name, and DirPath that directory's page, or empty if no address can hold it.
 type Result struct {
 	Name    string
@@ -215,6 +216,15 @@ type Result struct {
 	Kind    string
 	Dir     string
 	DirPath string
+}
+
+// ViewData is the detailed view of one file. Both addresses in it are already
+// escaped.
+type ViewData struct {
+	Name    string // the file's
+	Dir     string // the directory it is in, with the folder's name
+	DirPath string // that directory's page
+	Picture string // the viewing link of a picture; empty if Shelf cannot show the type
 }
 
 // ErrorData is the error page. It has no place for a detail (INV-14).

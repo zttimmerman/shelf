@@ -2,7 +2,7 @@
 # check-dev-stack.sh starts the development stack (deploy/dev) and checks that
 # it works and that only the stand-in reaches Shelf (E01-REQ-40, threat S1):
 #   - https://localhost/healthz answers 200 through the stand-in, and the files
-#     port 404 (it has no routes yet);
+#     port 404 without a viewing link;
 #   - the stand-in prints its marker;
 #   - Shelf logs no ERROR line and has made its live audit file, so it can write
 #     its state directory (E01-REQ-51);
@@ -12,6 +12,9 @@
 #   - alice's folders list their sample files (E01-REQ-23), in the same session,
 #     and a search finds one, but not in another folder (E01-REQ-29,
 #     E01-REQ-30);
+#   - the sample photo opens from the listing and from a search: its page leads
+#     back in the same order, and its viewing link gives the file on the files
+#     port, but not once it is altered (E02-REQ-01, E02-REQ-05, E02-REQ-11);
 #   - with --local, nothing answers on 127.0.0.1, where tailscaled forwards
 #     tailnet connections in production;
 #   - a client on another address gets "connection refused" from Shelf's app
@@ -126,7 +129,7 @@ want_no_errors() {
 }
 
 # want_home CURL... URL: alice's home page, with exactly her folders. It keeps
-# her session cookie for want_listing and want_search.
+# her session cookie for want_listing, want_search and want_photo.
 want_home() {
 	local body links
 	body=$("$@" -c "$work/cookies" -w '\nstatus %{http_code}\n' 2>&1)
@@ -147,7 +150,7 @@ want_listing() {
 		body=$("${@:1:$#-1}" -b "$work/cookies" -w '\nstatus %{http_code}\n' "$origin/browse/$folder?sort=time&dir=desc" 2>&1)
 		size=$(stat -c %s "$repo/deploy/dev/sample/$file")
 		if [[ $size -ge 1000 ]]; then size=$(awk -v n="$size" 'BEGIN { printf "%.1f k", n / 1000 }'); else size+=" "; fi
-		if [[ $body == *$'\nstatus 200' && $body == *"<td>${file#*/}</td><td>file</td><td>${size}B</td>"* ]]; then
+		if [[ $body == *$'\nstatus 200' && $body == *"<td><a href=\"/view/$file?sort=time&amp;dir=desc\">${file#*/}</a></td><td>file</td><td>${size}B</td>"* ]]; then
 			ok "alice's listing of $folder shows ${file#*/}"
 		else
 			fail "alice's listing of $folder lacks ${file#*/} with its size: $body"
@@ -159,7 +162,7 @@ want_listing() {
 # another case, and one of photos does not. It is also her want_home session.
 want_search() {
 	local origin=${*: -1} folder body
-	local row='<tr><td>welcome.txt</td><td>file</td><td><a href="/browse/documents">documents</a></td></tr>'
+	local row='<tr><td><a href="/view/documents/welcome.txt">welcome.txt</a></td><td>file</td><td><a href="/browse/documents">documents</a></td></tr>'
 	for folder in documents photos; do
 		body=$("${@:1:$#-1}" -b "$work/cookies" -w '\nstatus %{http_code}\n' "$origin/search/$folder?q=WELCOME" 2>&1)
 		if [[ $body == *$'\nstatus 200' && $folder == documents && $body == *"$row"* ]]; then
@@ -169,6 +172,37 @@ want_search() {
 		else
 			fail "alice's search of $folder is wrong: $body"
 		fi
+	done
+}
+
+# want_photo CURL... ORIGIN: the sample photo opens from a sorted listing and
+# from a search, in the want_home session. The files port gets no cookie.
+want_photo() {
+	local origin=${*: -1} from order view body link
+	local -a get=("${@:1:$#-1}")
+	for from in 'browse/photos?sort=size&dir=desc' 'search/photos?q=GRADIENT'; do
+		order=
+		[[ $from != browse/* ]] || order='?sort=size&amp;dir=desc'
+		view=$("${get[@]}" -b "$work/cookies" "$origin/$from" 2>&1 | grep -oE '"/view/photos/gradient\.png[^"]*"' | tr -d '"')
+		if [[ $view != "/view/photos/gradient.png$order" ]]; then
+			fail "$from links to ${view:-no photo}, want /view/photos/gradient.png$order"
+			continue
+		fi
+		body=$("${get[@]}" -b "$work/cookies" -w '\nstatus %{http_code}\n' "$origin$(sed 's/&amp;/\&/g' <<<"$view")" 2>&1)
+		link=$(grep -oE 'src="https://localhost:8443/f/[A-Za-z0-9_-]+"' <<<"$body" | cut -d'"' -f2)
+		if [[ $body == *$'\nstatus 200' && -n $link && $body == *"href=\"/browse/photos$order\""* ]]; then
+			ok "$from opens the photo's page, which leads back in the same order"
+		else
+			fail "$from: the photo's page is wrong: $body"
+			continue
+		fi
+		rm -f "$work/photo"
+		if "${get[@]}" -f -o "$work/photo" "$link" 2>"$work/err" && cmp -s "$work/photo" "$repo/deploy/dev/sample/photos/gradient.png"; then
+			ok "its viewing link gives the photo"
+		else
+			fail "its viewing link does not give the photo: $(cat "$work/err")"
+		fi
+		want_status "an altered viewing link" 404 "${get[@]}" "${link/\/f\/A//f/B}"
 	done
 }
 
@@ -235,6 +269,7 @@ with_docker() {
 	want_home curl "${curl_args[@]}" https://localhost/
 	want_listing curl "${curl_args[@]}" https://localhost
 	want_search curl "${curl_args[@]}" https://localhost
+	want_photo curl "${curl_args[@]}" https://localhost
 	want_audit "after alice's requests" 1 0
 	if ! STANDIN_LOGIN=mallory@example.com STANDIN_NAME=Mallory "${compose[@]}" up --detach --no-deps standin >"$work/up.log" 2>&1 ||
 		! wait_ready curl "${curl_args[@]}" https://localhost/healthz; then
@@ -337,6 +372,7 @@ locally() {
 	want_home "${own[@]}" "https://localhost:$port/"
 	want_listing "${own[@]}" "https://localhost:$port"
 	want_search "${own[@]}" "https://localhost:$port"
+	want_photo "${own[@]}" "https://localhost:$port"
 	want_audit "after alice's requests" 1 0
 	kill "${pids[1]}" && wait "${pids[1]}" 2>/dev/null
 	start_standin mallory@example.com

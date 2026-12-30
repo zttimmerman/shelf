@@ -41,6 +41,10 @@ var samples = map[string][]any{
 			{Name: evil, Path: "javascript:alert(1)", Dir: evil, DirPath: "javascript:alert(1)"}, {Name: evil, Dir: evil},
 		},
 	}},
+	PageView: {ViewData{Name: "a.pdf", Dir: "media", DirPath: "/browse/media"},
+		ViewData{Name: evil, Dir: evil, DirPath: "/browse/" + evil, Picture: "https://files.example/f/" + evil},
+		ViewData{Name: evil, DirPath: "javascript:alert(1)", Picture: "javascript:alert(1)"},
+	},
 	PageError: {ErrorData{Status: "Not Found", RequestID: "ABC"}, ErrorData{Status: evil, RequestID: evil}},
 }
 

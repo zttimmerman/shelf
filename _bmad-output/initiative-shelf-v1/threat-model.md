@@ -180,7 +180,7 @@ The rows that E01 owns, as of 2026-12-29. Test names are Go tests; scripts are i
 
 | Row | What runs on every build | Limits |
 |---|---|---|
-| S1 | `TestUntrustedPeer`, `TestNotOnTailscaledForwardAddress`, `TestFilter`; forged logins against the real image (`check-image.sh`) | The files listener does not filter identity headers yet (needed before E02) |
+| S1 | `TestUntrustedPeer`, `TestNotOnTailscaledForwardAddress`, `TestFilter`; forged logins against the real image (`check-image.sh`). On the files listener, since E02: `TestForgedAddress`, `TestLinkIsTheOnlyProof`, `TestFilesPortWithoutLink` | — |
 | S4 | `TestFixation` | — |
 | S5 | `TestParseRefuses`; no stand-in in the release or image (`check-release-exclusion.sh`) | — |
 | S7 | `TestRefusedIdentities` | — |

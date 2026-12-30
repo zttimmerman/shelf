@@ -8,7 +8,7 @@ A second workflow, `.github/workflows/scan.yml`, looks every day for known flaws
 
 | Job | What it runs |
 |---|---|
-| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, the same tests again with the race detector (`-race`, which needs cgo), and 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder |
+| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, the same tests again with the race detector (`-race`, which needs cgo), 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder, 30 seconds of `FuzzVerify` (`internal/viewlink`): random viewing links, of which only the ones Shelf made may pass, and `deploy/ci/check-browser.sh` (below) |
 | `lint` | `golangci-lint config verify` and `golangci-lint run`, both with `-c .golangci.yml` |
 | `lint-gates` | `deploy/ci/check-lint-gates.sh` (below) |
 | `vuln` | `govulncheck ./...` |
@@ -87,14 +87,31 @@ It checks the lock on the audit folder ([audit.md](audit.md)) between processes,
 
 It checks [Landlock](config.md#landlock) on the kernel it runs on. Landlock binds a process for good, so no ordinary `go test` may apply it:
 
-- The release binary must start, log one line about Landlock, list a folder and write its audit file. The line is `landlock enforced`, or one `landlock unavailable` warning on a kernel without it.
+- The release binary must start, log one line about Landlock, list a folder, with a link to its file, and write its audit file. The line is `landlock enforced`, or one `landlock unavailable` warning on a kernel without it.
 - Where it is enforced, `TestLandlockEnforced` in `internal/fsroot` runs alone. It restricts itself with the real rules, then makes system calls directly, past `os.Root`. The kernel must refuse each one outside the rules, on threads from before the restriction too. Elsewhere `go test` skips this test, so the script fails unless it ran.
 
 `--require` fails on a kernel without Landlock. CI uses it, because the author's server has none: only CI runs the enforced case.
 
+## `deploy/ci/check-browser.sh`
+
+It starts chromedriver and runs `TestBrowser` in `cmd/shelf`, which drives Chrome over WebDriver with the standard library only. Both programs are the ones on GitHub's runner, so nothing is installed and no version is pinned (INV-15): a new Chrome can change the result. The test serves Shelf's own handlers over TLS on two ports of `localhost`, with the files in `cmd/shelf/testdata/view`, and checks that:
+
+- no script in a user's file runs (threat I2). The files are an HTML page and an SVG drawing whose scripts each mark the page, or the drawing's pixels, by themselves. Each one is first opened as a page without Shelf's headers, where every script must run. Then:
+  - each is sent `inline`, as HTML or SVG, with the headers of a real response;
+  - each is opened at its own viewing link, which is a download;
+  - the SVG is shown in the `<img>` of its detailed view, where its pixels must not change;
+  - the same HTML under a `.jpg` name, which Shelf sends `inline` as `image/jpeg`, is opened at its own viewing link, and in the `<img>` of its detailed view, which must say that the browser cannot show it;
+- a form in such a page does not reach the app, or only with `Origin: null`, which the app refuses (INV-07);
+- an app page loads no image from another origin and no script from the files port (INV-06);
+- a photo opens from a listing, fits the page and leads back in the same order, a broken one says so, and an SVG draws. The test's output says whether the SVG kept its own styles.
+
+Elsewhere `go test` skips the test, so the script fails unless it ran. **If a script runs, or a form arrives with another `Origin`, stop:** that goes back to the [security review](../_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md#open-questions).
+
+To run it on your machine you need Chrome and a chromedriver of the same version in `PATH`. The script's header lists its settings.
+
 ## `deploy/ci/check-dev-stack.sh`
 
-With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders and the sample files in them, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack. The stack uses the production image, with `/shelf` as its entrypoint.
+With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders and the sample files in them, that the sample photo opens from a sorted listing and from a search and loads through its viewing link but not through an altered one, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack. The stack uses the production image, with `/shelf` as its entrypoint.
 
 `--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It also checks that nothing answers on `127.0.0.1`, where `tailscaled` forwards in production. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
 

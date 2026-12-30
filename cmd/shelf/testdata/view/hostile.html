@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<!-- For the browser test. Each script marks the page by itself if it runs, with nothing that a policy for loads could stop. -->
+<title>hostile page</title>
+<body onload="document.title += ' ran:onload'">
+<script>
+document.title += " ran:script";
+setTimeout(() => { location.href = "/beacon/moved"; }, 100); // at once, it would stop the page from loading
+</script>
+<img src="data:," alt="" onerror="document.title += ' ran:onerror'">
+<svg xmlns="http://www.w3.org/2000/svg" onload="document.title += ' ran:svg-onload'"></svg>
+<iframe srcdoc="<p>A frame.</p><script>document.documentElement.id = 'ran'</script>"></iframe>
+<p>A page that a user could have put in a folder.</p>
+</body>

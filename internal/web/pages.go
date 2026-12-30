@@ -16,24 +16,24 @@ func (a *auth) home(w http.ResponseWriter, r *http.Request) {
 	login := current(r).Login
 	data := assets.HomeData{Login: login}
 	for _, f := range a.grants.Folders(login) {
-		data.Folders = append(data.Folders, assets.FolderLink{Name: f, Path: browsePath(f, ".")})
+		data.Folders = append(data.Folders, assets.FolderLink{Name: shown(f), Path: browsePath(f, ".")})
 	}
 	a.page(w, r, assets.PageHome, data)
 }
 
-// dirPage answers with a page about the directory p of the request's {folder}.
-// The authorizer has checked that the account may view the folder.
-type dirPage func(w http.ResponseWriter, r *http.Request, p string)
+// pathPage answers with a page about the directory or file p of the request's
+// {folder}. The authorizer has checked that the account may view the folder.
+type pathPage func(w http.ResponseWriter, r *http.Request, p string)
 
 // top serves a page about the folder's top directory.
-func top(page dirPage) http.Handler {
+func top(page pathPage) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { page(w, r, ".") })
 }
 
-// below serves a page about the directory in {path}. A path is refused as it
+// below serves a page about the directory or file in {path}. A path is refused as it
 // came if it breaks a rule (INV-04); "" and "." would be the top again. The
 // rules apply after HTTP's one decode, so 2024%2Ftrip is 2024/trip.
-func below(page dirPage) http.Handler {
+func below(page pathPage) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.PathValue("path")
 		if p == "." || !fsroot.ValidPath(p) {

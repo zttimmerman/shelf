@@ -56,10 +56,10 @@ func TestSearchResults(t *testing.T) {
 	}
 	want := [][]string{
 		{"/browse/media/NOTES", "NOTES", "folder", "/browse/media", "media"},
-		{"", "Note-1", "file", "/browse/media/a", "media/a"},
+		{"/view/media/a/Note-1", "Note-1", "file", "/browse/media/a", "media/a"},
 		{"", "note-2", "other", "/browse/media/a", "media/a"},
 		{"/browse/media/a/b/notes", "notes", "folder", "/browse/media/a/b", "media/a/b"},
-		{"", "Note.txt", "file", "/browse/media/a%20b", "media/a b"},
+		{"/view/media/a%20b/Note.txt", "Note.txt", "file", "/browse/media/a%20b", "media/a b"},
 		{"", `note\`, "folder", "/browse/media/B", "media/B"}, // no address can hold it
 		{"", "note", "folder", "", "media/bad\uFFFD"},
 		{"/browse/media/q%3F%23%2541/%3Cb%3E/note", "note", "folder", "/browse/media/q%3F%23%2541/%3Cb%3E", "media/q?#%41/<b>"},

@@ -10,6 +10,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/identity"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/viewlink"
 )
 
 // The audit values of a sign-in (docs/audit.md).
@@ -21,11 +22,13 @@ const (
 
 // auth signs requests in and checks what they may reach.
 type auth struct {
-	grants   *authz.Grants
-	sessions *session.Store
-	audit    func(audit.Entry) error
-	folders  Lister
-	log      *slog.Logger
+	grants      *authz.Grants
+	sessions    *session.Store
+	links       *viewlink.Links
+	filesOrigin string // where the files listener is, for the browser
+	audit       func(audit.Entry) error
+	folders     Folders
+	log         *slog.Logger
 }
 
 type sessionKey struct{}

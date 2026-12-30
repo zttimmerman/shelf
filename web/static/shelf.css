@@ -11,6 +11,9 @@ h1{font-size:1.5rem;line-height:1.25}
 .search input{flex:1 1 10rem;min-width:0;padding:.5rem;font:inherit}
 .search button{padding:.5rem 1rem;font:inherit}
 .notice{padding:.5rem .75rem;border:1px solid}
+.view{max-width:none}
+.photo{display:block;max-width:100%;max-height:85vh;margin:0 auto}
+.photo[hidden]{display:none}
 .listing{width:100%;border-collapse:collapse}
 .listing th,.listing td{padding:.5rem .75rem .5rem 0;text-align:left;vertical-align:top;border-bottom:1px solid}
 .listing th a,.listing td a,.up{display:inline-block;padding:.25rem 0}

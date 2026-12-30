@@ -38,23 +38,23 @@ func TestLimits(t *testing.T) {
 		{"activity up to 12 h", 23, 30 * time.Minute, 30 * time.Minute, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			for what, active := range map[string]func(*Store, string) bool{
-				"Resume":   func(s *Store, id string) bool { _, ok := s.Resume(id, "alice"); return ok },
-				"Activity": (*Store).Activity,
+			for what, active := range map[string]func(*Store, Session) bool{
+				"Resume":   func(s *Store, x Session) bool { _, ok := s.Resume(x.ID, "alice"); return ok },
+				"Activity": func(s *Store, x Session) bool { return s.Activity(x.Link) },
 			} {
 				s, clk := newStore()
 				x := s.Create("alice")
 				for range c.steps {
 					clk.advance(c.every)
-					if !active(s, x.ID) {
+					if !active(s, x) {
 						t.Fatalf("%s: ended early, at %s", what, clk.t)
 					}
 				}
 				clk.advance(c.then)
-				if got := active(s, x.ID); got != c.want {
+				if got := active(s, x); got != c.want {
 					t.Errorf("%s: active = %v, want %v", what, got, c.want)
 				}
-				if !c.want && active(s, x.ID) {
+				if !c.want && active(s, x) {
 					t.Errorf("%s: an ended session came back", what)
 				}
 			}
@@ -90,11 +90,14 @@ func TestResume(t *testing.T) {
 		if got, ok := s.Resume(x.ID, login); ok || got != (Session{}) {
 			t.Errorf("login %q resumed alice's session", login)
 		}
+		if s.Activity(x.Link) {
+			t.Errorf("login %q did not end alice's viewing links", login)
+		}
 		if _, ok := s.Resume(x.ID, "alice"); ok {
 			t.Errorf("login %q did not end alice's session", login)
 		}
 	}
-	if !s.Activity(b.ID) {
+	if !s.Activity(b.Link) {
 		t.Error("ending one session ended another")
 	}
 	for _, id := range []string{"", "chosen"} {
@@ -104,12 +107,28 @@ func TestResume(t *testing.T) {
 	}
 }
 
+// TestLinkIsNotTheSession: the ID in the cookie and the one in viewing links
+// never stand in for each other (E02-REQ-10).
+func TestLinkIsNotTheSession(t *testing.T) {
+	s, _ := newStore()
+	x := s.Create("alice")
+	if _, ok := s.Resume(x.Link, "alice"); ok {
+		t.Error("a link ID works as a session ID")
+	}
+	if s.Activity(x.ID) || s.Activity(x.CSRF) || s.Activity("") {
+		t.Error("another secret works as a link ID")
+	}
+	if !s.Activity(x.Link) {
+		t.Error("the link ID does not work")
+	}
+}
+
 func TestIDsAreNewAndLong(t *testing.T) {
 	s, _ := newStore()
 	seen := map[string]bool{}
 	for range 100 {
 		x := s.Create("alice")
-		for _, v := range []string{x.ID, x.CSRF} {
+		for _, v := range []string{x.ID, x.CSRF, x.Link} {
 			if b, err := base64.RawURLEncoding.DecodeString(v); err != nil || len(b) != 32 || seen[v] {
 				t.Fatalf("token is not 32 new bytes: %d bytes, %v", len(b), err)
 			}
@@ -127,7 +146,7 @@ func TestCreateSweepsEndedSessions(t *testing.T) {
 	kept := s.Create("bob")
 	clk.advance(30 * time.Minute)
 	s.Create("alice")
-	if len(s.sessions) != 2 || !s.Activity(kept.ID) {
+	if len(s.sessions) != 2 || len(s.links) != 2 || !s.Activity(kept.Link) {
 		t.Errorf("%d sessions held, want bob's and the new one", len(s.sessions))
 	}
 }
@@ -159,7 +178,7 @@ func TestConcurrentUse(t *testing.T) {
 		wg.Go(func() {
 			for range 50 {
 				x := s.Create("alice")
-				if !s.Activity(x.ID) {
+				if !s.Activity(x.Link) {
 					t.Error("a new session is not active")
 				}
 				if _, ok := s.Resume(x.ID, "bob"); ok {
