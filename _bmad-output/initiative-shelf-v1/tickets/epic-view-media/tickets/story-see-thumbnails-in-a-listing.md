@@ -124,3 +124,5 @@ Verify: in the dev stack, a folder of photos shows upright thumbnails as rows an
 - While the cache cannot be written, a failure is not remembered, so the file is tried again. One decode at a time still bounds the cost.
 - The time limit can overrun by under 1 s, because the decoder is only stopped when it reads (the ADR's estimate).
 - Run the filesystem and cache tests with `TMPDIR` on `/data` too (E01 retrospective).
+- Result: 2026-12-30 — the release build, with the ADR's kinds of crafted files made again for this, never held more than 192 MB (`VmHWM`, on this machine, all files in a row and then all at once, twice each). It holds 12 MB when idle, and 17 MB a few seconds after. The 12 MP progressive JPEG with 1,000 scans took 1.7 s and 104 MB; the 20 MP 16-bit PNG 0.3 s and 175 MB; a 22 MP one, just under the limit, 190 MB; the slowest file just under the limit took 3.4 s. The 49 MP and 256 MP progressive JPEGs, a 139 MB PNG of 48 MP and a file just over 100 MB were refused within 1 ms (E02-REQ-37).
+- Open: the author's look at a folder of photos as rows and as a grid, on the iPhone and the Mac, after publishing.

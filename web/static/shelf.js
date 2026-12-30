@@ -33,3 +33,14 @@ if (player) {
     say();
   }
 }
+
+// Takes away a thumbnail that fails, so that its placeholder shows.
+for (const img of document.querySelectorAll(".thumb img")) {
+  img.addEventListener("error", () => {
+    img.hidden = true;
+  });
+  // As above, for one that failed before this script ran.
+  if (img.complete && img.naturalWidth === 0) {
+    img.src = img.src;
+  }
+}

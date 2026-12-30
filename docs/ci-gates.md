@@ -8,7 +8,7 @@ A second workflow, `.github/workflows/scan.yml`, looks every day for known flaws
 
 | Job | What it runs |
 |---|---|
-| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, the same tests again with the race detector (`-race`, which needs cgo), 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder, 30 seconds of `FuzzVerify` (`internal/viewlink`): random viewing links, of which only the ones Shelf made may pass, 30 seconds of `FuzzRange` (`internal/content`): random `Range` headers, none of which may lead outside the file, and `deploy/ci/check-browser.sh` (below) |
+| `test` | `go mod verify`, `go mod tidy -diff`, `go vet ./...`, `go test ./...`, the same tests again with the race detector (`-race`, which needs cgo), 30 seconds of `FuzzList` (`internal/fsroot`): random paths and links, none of which may lead out of the folder, 30 seconds of `FuzzVerify` (`internal/viewlink`): random viewing links, of which only the ones Shelf made may pass, 30 seconds of `FuzzRange` (`internal/content`): random `Range` headers, none of which may lead outside the file, 30 seconds each of `FuzzHeader` and `FuzzEstimate` (`internal/media`): random bytes as an image, which may not break the header parser, nor make a decode allocate more than was estimated for it, and `deploy/ci/check-browser.sh` (below) |
 | `lint` | `golangci-lint config verify` and `golangci-lint run`, both with `-c .golangci.yml` |
 | `lint-gates` | `deploy/ci/check-lint-gates.sh` (below) |
 | `vuln` | `govulncheck ./...` |
@@ -105,7 +105,10 @@ It starts chromedriver and runs `TestBrowser` in `cmd/shelf`, which drives Chrom
 - an app page loads no image from another origin and no script from the files port (INV-06);
 - a photo opens from a listing, fits the page and leads back in the same order, a broken one says so, and an SVG draws. The test's output says whether the SVG kept its own styles;
 - a small WebM video plays. No MP4 is played: the author checks those on the devices. A text file called `.mp4`, and one called `.mp3`, says that the browser cannot play it, also when it fails before Shelf's script runs. The page of a video loads no script but Shelf's own;
-- a seek near the end of a 212 MB sound file, which the test makes up, reaches its position with data ready to play, and the request log's `bytes` add up to less than the file.
+- a seek near the end of a 212 MB sound file, which the test makes up, reaches its position with data ready to play, and the request log's `bytes` add up to less than the file;
+- a listing shows thumbnails of JPEG, PNG and GIF files, and a placeholder for each other kind and for a damaged photo, also when the thumbnail fails before Shelf's script runs;
+- a folder of 500 photos asks only for the thumbnails near the screen, until it is scrolled;
+- the grid shows the same entries as the rows, fits a wide and a narrow window, and stays through a subfolder, a photo and back.
 
 Elsewhere `go test` skips the test, so the script fails unless it ran. **If a script runs, or a form arrives with another `Origin`, stop:** that goes back to the [security review](../_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md#open-questions).
 
@@ -113,7 +116,7 @@ To run it on your machine you need Chrome and a chromedriver of the same version
 
 ## `deploy/ci/check-dev-stack.sh`
 
-With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders and the sample files in them, that the sample photo opens from a sorted listing and from a search and loads through its viewing link, whole and as a range, but not through an altered one, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack. The stack uses the production image, with `/shelf` as its entrypoint.
+With no argument, it builds and starts `deploy/dev/compose.yaml`. It checks that `https://localhost` answers through the stand-in, that Shelf logs no `ERROR` line and has made its live audit file, that alice sees exactly her folders and the sample files in them, that the sample photo opens from a sorted listing and from a search and loads through its viewing link, whole and as a range, but not through an altered one, that its thumbnail loads twice through the proxy, that an unlisted login gets 403, that each of the two leaves one audit line in the file and one on stdout, that the host ports are bound to 127.0.0.1 only, and that a second container which dials Shelf's app listener with a forged identity header gets connection refused and adds no audit line (threat S1). It then runs `check-release-exclusion.sh` on the stack's own Shelf binary and removes the stack. The stack uses the production image, with `/shelf` as its entrypoint.
 
 `--local` needs no Docker. It runs the release-built Shelf and the stand-in as two processes and makes the same requests, dialling the machine's own address in place of the second container. It also checks that nothing answers on `127.0.0.1`, where `tailscaled` forwards in production. It does not test the Dockerfiles or `compose.yaml`; only the CI job does. Run it before you open a pull request that touches the stack.
 

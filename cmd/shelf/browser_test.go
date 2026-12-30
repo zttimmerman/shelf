@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
 	"image/color"
+	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"log"
@@ -27,6 +32,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/state"
 	"github.com/zttimmerman/shelf/internal/viewlink"
 )
 
@@ -60,6 +66,9 @@ func TestBrowser(t *testing.T) {
 	t.Run("svg styles", func(t *testing.T) { testStyles(t, s, b) })
 	t.Run("scripts", func(t *testing.T) { testScripts(t, s, b) })
 	t.Run("form", func(t *testing.T) { testForm(t, s, b) })
+	t.Run("thumbnails", func(t *testing.T) { testThumbs(t, s, b) })
+	t.Run("500 photos", func(t *testing.T) { testLongFolder(t, s, b) })
+	t.Run("grid", func(t *testing.T) { testGrid(t, s, b) })
 	t.Run("page policy", func(t *testing.T) { testPolicy(t, s, b) })
 }
 
@@ -142,7 +151,7 @@ func newSite(t *testing.T) *site {
 	sessions := session.NewStore(time.Now)
 	s.links = viewlink.New(sessions)
 	s.alice = sessions.Create("alice@example.com")
-	shelf, err := newServers(cfg, withSong{roots}, func(audit.Entry) error { return nil }, sessions, s.links, reqlog.New(&s.log))
+	shelf, err := newServers(cfg, madeUp{roots}, state.NewThumbs(own, reqlog.New(&s.log)), func(audit.Entry) error { return nil }, sessions, s.links, reqlog.New(&s.log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,9 +165,45 @@ func newSite(t *testing.T) *site {
 	return s
 }
 
-// withSong adds song.wav to the top of the folder: silence, much larger than
-// what a player keeps in memory. It is made here, and not kept in the repo.
-type withSong struct{ *fsroot.Roots }
+// madeUp adds files that are made here, and not kept in the repo: song.wav at
+// the top of the folder, which is silence, much larger than what a player keeps
+// in memory, and the folders mixed and long.
+type madeUp struct{ *fsroot.Roots }
+
+const longFolder = 500 // photos
+
+// mixed is a folder of made-up files. Each photo is 800 by 400, all red.
+var mixed = sync.OnceValue(func() map[string][]byte {
+	img := image.NewPaletted(image.Rect(0, 0, 800, 400), color.Palette{red})
+	var asJPEG, asPNG, asGIF bytes.Buffer
+	if err := errors.Join(jpeg.Encode(&asJPEG, img, nil), png.Encode(&asPNG, img), gif.Encode(&asGIF, img, nil)); err != nil {
+		panic(err)
+	}
+	return map[string][]byte{
+		"a.jpg": asJPEG.Bytes(), "b.png": asPNG.Bytes(), "c.gif": asGIF.Bytes(), "damaged.jpg": asJPEG.Bytes()[:700],
+		"text.jpg": []byte("just some text"), "e.webp": {1}, "f.mp4": {1}, "g.mp3": {1}, "h.pdf": {1},
+	}
+})
+
+func (m madeUp) List(ctx context.Context, folder, path string, limit int) (fsroot.Listing, error) {
+	var l fsroot.Listing
+	switch path {
+	case "mixed":
+		l.Entries = append(l.Entries, fsroot.Entry{Name: "sub", Kind: fsroot.Dir})
+		for name, b := range mixed() {
+			l.Entries = append(l.Entries, fsroot.Entry{Name: name, Kind: fsroot.File, Size: int64(len(b))})
+		}
+	case "long":
+		for i := range longFolder {
+			l.Entries = append(l.Entries, fsroot.Entry{Name: fmt.Sprintf("%03d.jpg", i), Kind: fsroot.File})
+		}
+	case "mixed/sub":
+		l.Entries = []fsroot.Entry{{Name: "a.jpg", Kind: fsroot.File}}
+	default:
+		return m.Roots.List(ctx, folder, path, limit)
+	}
+	return l, nil
+}
 
 const (
 	songSeconds = 20 * 60
@@ -166,9 +211,16 @@ const (
 	songSize    = songSeconds*songRate + 44
 )
 
-func (w withSong) Open(folder, path string) (*fsroot.Contents, error) {
+func (m madeUp) Open(folder, path string) (*fsroot.Contents, error) {
+	b, ok := mixed()[strings.TrimPrefix(path, "mixed/")]
+	if strings.HasPrefix(path, "long/") || path == "mixed/sub/a.jpg" {
+		b, ok = mixed()["a.jpg"], true
+	}
+	if ok {
+		return &fsroot.Contents{ReadSeekCloser: unclosed{bytes.NewReader(b)}, Size: int64(len(b))}, nil
+	}
 	if path != "song.wav" {
-		return w.Roots.Open(folder, path)
+		return m.Roots.Open(folder, path)
 	}
 	h := binary.LittleEndian.AppendUint32([]byte("RIFF"), songSize-8)
 	h = append(h, "WAVEfmt "...)
@@ -704,6 +756,155 @@ func testForm(t *testing.T, s *site, b *browser) {
 		}
 	}
 	t.Logf("requests from the form with the headers: %q", got)
+}
+
+// thumbState is one entry's picture: whether there is a thumbnail, whether it
+// shows, and what the placeholder shows when it does not.
+type thumbState struct {
+	Name, Leads, To       string // where the picture and the name lead
+	Thumb, Shows          bool
+	Width, Height, Drawn  float64
+	Glyph                 string
+	Left, Top, Side, Tall float64
+}
+
+func (b *browser) thumbs(t *testing.T) (out []thumbState) {
+	t.Helper()
+	var text string
+	b.run(t, &text, `
+		return JSON.stringify(Array.from(document.querySelectorAll(".files tbody tr"), row => {
+			const [pic, name] = row.cells, box = pic.querySelector(".thumb"), img = box.querySelector("img"), at = box.getBoundingClientRect();
+			return {Name: name.textContent, Leads: pic.querySelector("a")?.href, To: name.querySelector("a")?.href,
+				Thumb: img !== null, Shows: img !== null && img.complete && img.naturalWidth > 0 && img.getClientRects().length > 0,
+				Width: img?.naturalWidth ?? 0, Height: img?.naturalHeight ?? 0, Drawn: img?.getBoundingClientRect().width ?? 0,
+				Glyph: getComputedStyle(box, "::before").content, Left: at.left, Top: at.top, Side: at.width, Tall: at.height};
+		}));`)
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// testThumbs: photos show as thumbnails. Everything else, and a photo that fails,
+// shows a placeholder for its kind (E02-REQ-32, E02-REQ-33).
+func testThumbs(t *testing.T, s *site, b *browser) {
+	defer s.setSlowScript(false)
+	for _, slow := range []bool{false, true} { // then a thumbnail fails before the script runs
+		s.setSlowScript(slow)
+		for _, query := range []string{"", "?view=grid"} {
+			b.open(t, s.app+"/browse/media/mixed"+query)
+			var got []thumbState
+			settled := func() bool {
+				got = b.thumbs(t)
+				failed := 0
+				for _, e := range got {
+					if e.Thumb && !e.Shows && e.Drawn == 0 {
+						failed++
+					} else if e.Thumb && !e.Shows {
+						return false
+					}
+				}
+				return failed == 2
+			}
+			eventually(t, fmt.Sprintf("the thumbnails show, but for two (slow script %v)", slow), settled)
+			glyphs := map[string]string{"sub": "📁", "e.webp": "🖼", "damaged.jpg": "🖼", "text.jpg": "🖼", "f.mp4": "🎬", "g.mp3": "🎵", "h.pdf": "📄"}
+			if len(got) != 10 {
+				t.Fatalf("%d entries", len(got))
+			}
+			for _, e := range got {
+				glyph, placeholder := glyphs[e.Name]
+				if e.Shows == placeholder || e.Leads != e.To || e.Leads == "" || e.Side < 40 || e.Side != e.Tall {
+					t.Errorf("%s: %+v", e.Name, e)
+				}
+				if placeholder && !strings.Contains(e.Glyph, glyph) {
+					t.Errorf("%s has the placeholder %s, want %s", e.Name, e.Glyph, glyph)
+				}
+				if e.Shows && (e.Width != 512 || e.Height != 256 || e.Drawn != e.Side) {
+					t.Errorf("%s: a thumbnail of %v by %v, drawn %v wide", e.Name, e.Width, e.Height, e.Drawn)
+				}
+			}
+			if c := b.thirds(t, `a[href^="/view/media/mixed/b.png"] .thumb`); !slices.Equal(c[:], []color.RGBA{c[0], c[0], c[0]}) || c[0].R < 240 || c[0].G > 15 {
+				t.Errorf("b.png shows as %v, want red", c)
+			}
+		}
+	}
+}
+
+// testLongFolder: the browser asks only for the thumbnails near the screen
+// (E02-REQ-35).
+func testLongFolder(t *testing.T, s *site, b *browser) {
+	for _, query := range []string{"", "?view=grid"} {
+		b.open(t, s.app+"/")
+		s.forget()
+		b.open(t, s.app+"/browse/media/long"+query)
+		eventually(t, "the first photo shows", func() bool { return b.thumbs(t)[0].Shows })
+		time.Sleep(time.Second)
+		n := len(s.seen("files GET /f/"))
+		t.Logf("%q: %d of %d thumbnails requested", query, n, longFolder)
+		if n < 5 || n > longFolder/2 {
+			t.Errorf("%q: %d requests before anyone scrolls", query, n)
+		}
+		got := b.thumbs(t)
+		if len(got) != longFolder || got[longFolder-1].Shows {
+			t.Errorf("%q: %d entries, and the last one shows: %v", query, len(got), got[len(got)-1].Shows)
+		}
+		b.run(t, nil, `window.scrollTo(0, document.body.scrollHeight);`)
+		eventually(t, "the last photo shows once it is on the screen", func() bool { return b.thumbs(t)[longFolder-1].Shows })
+	}
+}
+
+// testGrid goes from rows to a grid, and through a folder, a photo and back with
+// it, on a wide window and on one like a phone's (E02-REQ-34).
+func testGrid(t *testing.T, s *site, b *browser) {
+	columns := func() (n int) {
+		got := b.thumbs(t)
+		for _, e := range got {
+			if e.Top == got[0].Top {
+				n++
+			}
+		}
+		return n
+	}
+	fits := func(what string) {
+		t.Helper()
+		var over float64
+		if b.run(t, &over, `return document.documentElement.scrollWidth - document.documentElement.clientWidth;`); over > 0 {
+			t.Errorf("%s: %v pixels wider than the window", what, over)
+		}
+	}
+	defer b.must(t, http.MethodPost, "/window/rect", map[string]any{"width": 1000, "height": 800}, nil)
+	for width, want := range map[int]int{1000: 4, 500: 2} { // Chrome's smallest window is about 500 wide
+		b.must(t, http.MethodPost, "/window/rect", map[string]any{"width": width, "height": 800}, nil)
+		b.open(t, s.app+"/browse/media/mixed?sort=size&dir=desc")
+		if n := columns(); n != 1 {
+			t.Errorf("%d wide: rows have %d entries side by side", width, n)
+		}
+		fits("rows")
+		rows := b.thumbs(t)
+		b.click(t, `.layouts a:not([aria-current])`)
+		grid := b.thumbs(t)
+		if n := columns(); n < want {
+			t.Errorf("%d wide: %d columns, want %d or more", width, n, want)
+		}
+		fits("grid")
+		for i := range rows {
+			if rows[i].Name != grid[i].Name {
+				t.Errorf("%d wide: entry %d is %s in the grid, and %s in rows", width, i, grid[i].Name, rows[i].Name)
+			}
+		}
+		at := b.get(t, "url")
+		b.click(t, `td:not(.pic) > a[href^="/browse/media/mixed/sub"]`)
+		if got := b.get(t, "url"); got != s.app+"/browse/media/mixed/sub?sort=size&dir=desc&view=grid" {
+			t.Errorf("the subfolder is at %s", got)
+		}
+		b.click(t, `.pic a[href^="/view/media/mixed/sub/a.jpg"]`)
+		eventually(t, "the photo shows", func() bool { return b.photo(t).Width > 0 })
+		b.click(t, "a.up")
+		b.click(t, "a.up")
+		if got := b.get(t, "url"); got != at {
+			t.Errorf("back at %s, want %s", got, at)
+		}
+	}
 }
 
 // testPolicy: an app page loads no image from another origin, and no script

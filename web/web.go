@@ -164,8 +164,17 @@ type FolderData struct {
 	Up      string // the parent directory's page; empty at the top
 	Search  SearchForm
 	Notices []string // why the entries or their details may not be all there is
+	Grid    bool     // show a grid, not rows
+	Layouts []Layout
 	Columns []Column
 	Entries []Entry
+}
+
+// Layout is a way to show the listing, and the page that shows it that way.
+type Layout struct {
+	Name    string
+	Path    string
+	Current bool
 }
 
 // Column is a column of the listing. Path is the page sorted by it, or empty if
@@ -179,14 +188,17 @@ type Column struct {
 
 // Entry is one row of the listing. Path is a folder's or a file's page, and is
 // empty for anything that has none. Size, Time and TimeText are empty where Shelf does
-// not know them or does not show them.
+// not know them or does not show them. Thumb is the address of its thumbnail, or
+// empty. Placeholder is the class of the picture under it, or in its place.
 type Entry struct {
-	Name     string
-	Path     string
-	Kind     string
-	Size     string
-	Time     string // RFC 3339, for shelf.js
-	TimeText string
+	Name        string
+	Path        string
+	Kind        string
+	Size        string
+	Time        string // RFC 3339, for shelf.js
+	TimeText    string
+	Thumb       string
+	Placeholder string
 }
 
 // SearchForm is the search box. Action is the search address of the directory

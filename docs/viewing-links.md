@@ -1,6 +1,6 @@
 # Viewing links
 
-A viewing link is the address a page loads a file from, on the files port: `https://<host>:<files_port>/f/{link}`. It is the only proof of access that the files listener takes (INV-03). The [viewing links ADR](../_bmad-output/initiative-shelf-v1/decision-record-viewing-links/decision-record-viewing-links.md) decided this, and the [security review before E02](../_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md#viewing-link-rules) set the rules. This page is the contract. `internal/viewlink` is the only code that knows the format.
+A viewing link is the address a page loads a file from, on the files port: `https://<host>:<files_port>/f/{link}`, or its thumbnail, at `/f/{link}/thumb`. It is the only proof of access that the files listener takes (INV-03). The [viewing links ADR](../_bmad-output/initiative-shelf-v1/decision-record-viewing-links/decision-record-viewing-links.md) decided this, and the [security review before E02](../_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md#viewing-link-rules) set the rules. This page is the contract. `internal/viewlink` is the only code that knows the format.
 
 A page's own address, `/view/{folder}/{path...}`, is permanent and can be bookmarked. A viewing link is not: each page load makes a new one.
 
@@ -24,7 +24,12 @@ A page's own address, `/view/{folder}/{path...}`, is permanent and can be bookma
 
 ## Minting
 
-Only the app listener mints, with `Links.Mint`, after `authz` has allowed the session's account to view the folder and `fsroot` has opened the file. A page that shows no file contents holds no link. If the folder name and path do not fit in a link, the page answers 500 and the log says why.
+Only the app listener mints, with `Links.Mint`, after `authz` has allowed the session's account to view the folder. There are two cases:
+
+- **The detailed view** mints one link, once `fsroot` has opened the file. If the folder name and path do not fit in a link, the page answers 500 and the log says why.
+- **A listing** mints one for each file that can have a [thumbnail](routes.md#thumbnails). It opens no file, so such a link may lead to one that Shelf cannot read, which then gives 404. If the folder name and path do not fit in a link, the listing shows a placeholder.
+
+A page that shows nothing of a file's contents holds no link to it.
 
 ## Checks
 
@@ -50,8 +55,8 @@ The access rules are read only at the start, and a restart ends every link, so n
 - A link opens its own file, and what Shelf makes from that file, by GET or HEAD. It names no other file and no folder.
 - The files listener ignores cookies and logins. Whoever has the link has the file, for as long as the link works.
 - **Another use needs another purpose.** E04's audited download gets its own, so that a viewing link cannot become a download that skips the audit, or the reverse.
-- **Another route** that takes a link has it as the first element after `/f/`, as in `/f/{link}/...`. The registry and its authorizer then check it the same way.
+- **Another route** that takes a link has it as the first element after `/f/`, as in `/f/{link}/thumb`. The registry and its authorizer then check it the same way.
 
 ## Never in a log
 
-No link, and no part of one, goes into a log line, an audit entry or an error answer (INV-14). The request log names the route, `GET /f/{link}`, and never the address.
+No link, and no part of one, goes into a log line, an audit entry or an error answer (INV-14). The request log names the route, such as `GET /f/{link}`, and never the address.

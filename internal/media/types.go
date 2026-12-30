@@ -1,4 +1,5 @@
-// Package media knows the types of the files that Shelf shows.
+// Package media knows the types of the files that Shelf shows, and makes the
+// thumbnails of images.
 package media
 
 import (
@@ -18,6 +19,16 @@ type Type struct {
 	MediaType   string
 	Disposition string
 	View        View
+	Thumbnail   bool // Thumbnail can make one
+}
+
+// Placeholder is the kind of the picture that a listing shows for a file of the
+// type without a thumbnail: its View, or "file".
+func (t Type) Placeholder() string {
+	if t.View == "" {
+		return "file"
+	}
+	return string(t.View)
 }
 
 // View is how the detailed view shows a type.
@@ -36,27 +47,27 @@ var unknown = Type{MediaType: "application/octet-stream", Disposition: Attachmen
 // types is the table in file-types.md of the view-media epic, by extension. An
 // <img> ignores the disposition of an SVG; opened by itself, it is a download.
 var types = map[string]Type{
-	"jpg":  {"image/jpeg", Inline, Picture},
-	"jpeg": {"image/jpeg", Inline, Picture},
-	"png":  {"image/png", Inline, Picture},
-	"gif":  {"image/gif", Inline, Picture},
-	"webp": {"image/webp", Inline, Picture},
-	"avif": {"image/avif", Inline, Picture},
-	"bmp":  {"image/bmp", Inline, Picture},
-	"svg":  {"image/svg+xml", Attachment, Picture},
+	"jpg":  {"image/jpeg", Inline, Picture, true},
+	"jpeg": {"image/jpeg", Inline, Picture, true},
+	"png":  {"image/png", Inline, Picture, true},
+	"gif":  {"image/gif", Inline, Picture, true},
+	"webp": {"image/webp", Inline, Picture, false},
+	"avif": {"image/avif", Inline, Picture, false},
+	"bmp":  {"image/bmp", Inline, Picture, false},
+	"svg":  {"image/svg+xml", Attachment, Picture, false},
 
-	"mp4":  {"video/mp4", Inline, Video},
-	"m4v":  {"video/mp4", Inline, Video},
-	"mov":  {"video/quicktime", Inline, Video},
-	"webm": {"video/webm", Inline, Video},
-	"mp3":  {"audio/mpeg", Inline, Audio},
-	"m4a":  {"audio/mp4", Inline, Audio},
-	"aac":  {"audio/aac", Inline, Audio},
-	"wav":  {"audio/wav", Inline, Audio},
-	"flac": {"audio/flac", Inline, Audio},
-	"ogg":  {"audio/ogg", Inline, Audio},
-	"oga":  {"audio/ogg", Inline, Audio},
-	"opus": {"audio/ogg", Inline, Audio},
+	"mp4":  {"video/mp4", Inline, Video, false},
+	"m4v":  {"video/mp4", Inline, Video, false},
+	"mov":  {"video/quicktime", Inline, Video, false},
+	"webm": {"video/webm", Inline, Video, false},
+	"mp3":  {"audio/mpeg", Inline, Audio, false},
+	"m4a":  {"audio/mp4", Inline, Audio, false},
+	"aac":  {"audio/aac", Inline, Audio, false},
+	"wav":  {"audio/wav", Inline, Audio, false},
+	"flac": {"audio/flac", Inline, Audio, false},
+	"ogg":  {"audio/ogg", Inline, Audio, false},
+	"oga":  {"audio/ogg", Inline, Audio, false},
+	"opus": {"audio/ogg", Inline, Audio, false},
 }
 
 // TypeOf returns the type of the file at p. It goes by the part of the name

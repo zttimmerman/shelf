@@ -17,6 +17,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/state"
 	"github.com/zttimmerman/shelf/internal/viewlink"
 	"github.com/zttimmerman/shelf/internal/web"
 )
@@ -104,7 +105,9 @@ func run(ctx context.Context, log *slog.Logger, load loader, at paths, restrict 
 	}
 
 	sessions := session.NewStore(time.Now)
-	servers, err := newServers(cfg, roots, auditLog.Write, sessions, viewlink.New(sessions), log)
+	thumbs := state.NewThumbs(at.state, log)
+	defer thumbs.Close()
+	servers, err := newServers(cfg, roots, thumbs, auditLog.Write, sessions, viewlink.New(sessions), log)
 	if err != nil {
 		return errRefused
 	}
@@ -224,7 +227,7 @@ func listen(ctx context.Context, port int) (net.Listener, error) {
 // newServers returns the app and the files listener's server, in that order. The
 // app mints viewing links, and the files listener checks them against the same
 // sessions. newServers logs every error it returns.
-func newServers(cfg *config.Config, roots web.Folders, record func(audit.Entry) error, sessions *session.Store, links *viewlink.Links, log *slog.Logger) ([]*http.Server, error) {
+func newServers(cfg *config.Config, roots web.Folders, thumbs content.Thumbs, record func(audit.Entry) error, sessions *session.Store, links *viewlink.Links, log *slog.Logger) ([]*http.Server, error) {
 	app, err := web.Handler(web.Options{
 		Config:   cfg,
 		Sessions: sessions,
@@ -241,6 +244,7 @@ func newServers(cfg *config.Config, roots web.Folders, record func(audit.Entry) 
 		Trusted:    cfg.TrustedProxies,
 		Links:      links,
 		Files:      roots,
+		Thumbs:     thumbs,
 		Log:        log,
 		WriteLimit: writeTimeout,
 	})

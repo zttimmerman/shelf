@@ -176,7 +176,7 @@ Status: E01's rows are [checked](#checked-in-e01); every other row is **unverifi
 
 ## Checked in E01
 
-The rows that E01 owns, as of 2026-12-30, with the tests that E02 has added to them so far. Test names are Go tests; scripts are in `deploy/ci/`.
+The rows that E01 owns, as of 2026-12-30, with the tests that E02 has added to them so far, and D5 for thumbnails. Test names are Go tests; scripts are in `deploy/ci/`.
 
 | Row | What runs on every build | Limits |
 |---|---|---|
@@ -189,11 +189,12 @@ The rows that E01 owns, as of 2026-12-30, with the tests that E02 has added to t
 | T3 | `TestChangeNeedsSessionToken`, `TestOriginCheckUsesAppPort`, `TestCSRFToken` | Middleware only: no change route exists yet. A request without a session signs in before it is refused (to fix before E04's first change route) |
 | T5 | Dependency pins, vendored-file checksums, `depguard`, `govulncheck`. A daily scan of the image's programs, which is not a gate | Reproducible builds, signatures and an SBOM come with E05 |
 | R2 | `TestAppendOnlyFlags`, `TestTwoEqualCopies` | The off-box copy is the operator's (`docs/install.md`) |
-| I1 | `TestFolderAccess`, `TestHiddenFolderLooksMissing`, `TestGrants`, `TestPrivateMounts`, `TestNested` | Some mounts cannot be recognised (`docs/install.md`) |
+| I1 | `TestFolderAccess`, `TestHiddenFolderLooksMissing`, `TestGrants`, `TestPrivateMounts`, `TestNested`. Thumbnails, also in the cache: `TestThumbAccess`, `TestThumbRealFiles`, `TestThumbnailAccess`, `TestThumbKey` | Some mounts cannot be recognised (`docs/install.md`) |
 | I3 | `TestMarkupIsEscaped`, `TestSearchQueryIsText`, `TestHeadersOnEveryResponse`, `TestBadPages` | — |
 | I4 | `TestLogsHoldNoSecrets`, `TestNoSecretsAfterSignIn`, `TestProblemsNeverQuoteTheFile` | — |
 | I5 | `TestHomeListsPermittedFolders`, `TestHiddenFolderLooksMissing` | — |
-| D2 | `TestServerLimits`, `TestSlowHeaders`, `TestLargeHeaders`, `TestListLimit`, `TestSearchLimit`. Streams: `TestStuckClient`, `TestSlowClient`, `TestSessionEndsMidResponse` | No cap on sessions per account, on searches at once, or on streams at once (needed before a wider release) |
+| D2 | `TestServerLimits`, `TestSlowHeaders`, `TestLargeHeaders`, `TestListLimit`, `TestSearchLimit`. Streams: `TestStuckClient`, `TestSlowClient`, `TestSessionEndsMidResponse` | No cap on sessions per account, on searches at once, on streams at once, or on thumbnail requests that wait their turn, each with an open file (needed before a wider release). If a waiting request declared a body, Shelf does not notice that its client left |
+| D5 | Thumbnails: `TestRefused`, `TestLateAdobe`, `TestEstimate`, `TestInARow`, `TestTimeLimit`, `TestPanic`, `TestThumbQueue`, `TestThumbsCap`; `FuzzHeader` and `FuzzEstimate` for 30 seconds each | Go's decoders run in the Shelf process, not in a sandbox. The limits need no more than about 200 MB. Repackaging and HEIC come with E03 |
 | E1 | `depguard` and `forbidigo`, each proved by a fixture | — |
 | E2 | `check-landlock.sh`; the user, capability and config-owner checks in `check-image.sh` | Unraid 7 has no Landlock, so there `os.Root` is the only boundary |
 | E3 | `TestGrants`, `TestRefusedIdentities` | — |

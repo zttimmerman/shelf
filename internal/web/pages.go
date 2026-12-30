@@ -8,6 +8,7 @@ import (
 
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
+	"github.com/zttimmerman/shelf/internal/viewlink"
 	assets "github.com/zttimmerman/shelf/web"
 )
 
@@ -65,7 +66,13 @@ func (a *auth) list(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 
-	data := folderData(folder, p, orderOf(r), listing.Entries)
+	data := folderData(folder, p, orderOf(r), listing.Entries, func(p string) string {
+		link, err := a.links.Mint(current(r), folder, p)
+		if err != nil { // the path does not fit in a link
+			return ""
+		}
+		return a.filesOrigin + viewlink.Prefix + link + viewlink.Thumb
+	})
 	// What was read came in the disk's order, so what is missing is not simply
 	// the end of the sorted list. After a timeout, nothing may be missing.
 	if listing.Limited {

@@ -60,7 +60,7 @@ A change request needs exactly one `Origin` header equal to the app origin, port
 
 ## Listings
 
-A listing reads one directory, through `internal/fsroot`, on each request. It shows each entry's name, type, size and modified time. Subfolders link to their own page, files to their [detailed view](#the-detailed-view), and **Up** leads to the parent directory. Times are in UTC until `/static/shelf.js` turns them into the viewer's local time.
+A listing reads one directory, through `internal/fsroot`, on each request. It opens no file. It shows each entry's picture, name, type, size and modified time, as rows or as a grid. Subfolders link to their own page, files to their [detailed view](#the-detailed-view), and **Up** leads to the parent directory. Times are in UTC until `/static/shelf.js` turns them into the viewer's local time.
 
 **Order.** `?sort=` is `name`, `size` or `time`, and `&dir=` is `asc` or `desc`. A missing or unknown value is the default: by name, ascending. The links on a page keep the order that its address asks for.
 
@@ -68,6 +68,10 @@ A listing reads one directory, through `internal/fsroot`, on each request. It sh
 - Names are compared without case, then byte by byte.
 - Folders have no size, so sorted by size they stay in name order.
 - An entry without a size or a time comes last in its group, in both directions.
+
+**Rows or grid.** `?view=grid` shows the listing as a grid, with only pictures and names. A missing or unknown value is rows. The entries, their order and the notices are the same in both. The links to sort, to subfolders, to files and Up keep the choice, and so does the way back from the detailed view. Home and the search box do not. Shelf remembers it nowhere else.
+
+**Pictures.** A JPEG, PNG or GIF file has a [thumbnail](#thumbnails), each with a new [viewing link](viewing-links.md) of its own. The browser asks for those on or near the screen, and for the others when they come near. Everything else has a placeholder for its kind: folder, picture, video, audio, other file, link. The placeholder also shows when a thumbnail does not load, or when the path is too long for a link. Choosing the picture opens what the name opens. Search results have no pictures.
 
 **Paths (INV-04).** A path is what is left after HTTP's one decode. It must be valid UTF-8 and relative, with no NUL, no backslash and no empty, `.` or `..` element. Anything else gets 404 before `fsroot` is called; Shelf never cleans a path into a good one. So an address with a trailing slash gets 404. Because the one decode comes first, an encoded slash is a slash: `/browse/media/2024%2Ftrip` shows the same listing as `/browse/media/2024/trip`, which is the form Shelf's own links use.
 
@@ -109,7 +113,7 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 
 ## The detailed view
 
-`GET /view/{folder}/{path...}` shows one file. The address is permanent. The page links to the file's folder, and `?sort=` and `&dir=` in the address are the [order](#listings) that link keeps. It has the same access check, path rules and errors as a listing: a bad path, a missing file, a directory or a special file, a link that leads out and a folder the account may not see all get the same 404. A file the server cannot open gets 500, with `view failed` and the cause in the log.
+`GET /view/{folder}/{path...}` shows one file. The address is permanent. The page links to the file's folder, and `?sort=`, `&dir=` and `&view=` in the address are the [order and the choice of rows or grid](#listings) that link keeps. It has the same access check, path rules and errors as a listing: a bad path, a missing file, a directory or a special file, a link that leads out and a folder the account may not see all get the same 404. A file the server cannot open gets 500, with `view failed` and the cause in the log.
 
 What it shows depends on the file's type, which comes from the file name's extension and nothing else (`internal/media`, from the [table of file types](../_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md)):
 
@@ -152,9 +156,34 @@ The kernel's send buffer of a files connection is held at 128 KB. A write that w
 **In the log.** `bytes` on the `request` line is how much of the body was handed to the connection; a client that left early may have received a little less. It is on every request line of both listeners, and 0 for HEAD. These lines have the same request ID, and never the link or the path:
 
 - `file response stopped: the session ended` (INFO): Shelf stopped sending because the link's session is over.
-- `file response stopped: the client was too slow` (INFO): the client did not take a piece within the 60 seconds. A client that went away gets no line.
+- `file response stopped: the client was too slow` (INFO): the client did not take a piece, or a thumbnail, within the 60 seconds. A client that went away gets no line.
 
 `linked file could not be read` (ERROR) gives the cause under the request ID, never the link or the path. If reading fails after the file has begun, Shelf closes the connection, so that the browser cannot take the file for complete.
+
+## Thumbnails
+
+`GET /f/{link}/thumb` sends a small picture of the file that a viewing link names, if it is a `.jpg`, `.jpeg`, `.png` or `.gif` file. The same link gives the file itself at `/f/{link}`. The answer is `image/jpeg`, `inline`, with the [headers of the files listener](#the-files-listener). Its body has at most 512 pixels on the longer side, is never larger than the original, is turned upright as a JPEG's Exif data says, and holds none of the original's metadata. Transparent parts are white. The rotation in a PNG is not read. An animated GIF gives its first frame, and if that is smaller than the GIF, the thumbnail shows only that part. A `Range` header is ignored.
+
+**No thumbnail.** Every other type, and a file that was refused or could not be decoded, gets the same 404 as a bad link.
+
+**Access first (threat I1).** Shelf checks the link and opens the file before it looks in the cache. So a thumbnail in the cache is of no use to someone who cannot have the file at that moment.
+
+**Limits (threat D5).** Go's own decoders read the file inside the Shelf process, under the limits of the [thumbnail decoding ADR](../_bmad-output/initiative-shelf-v1/decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md):
+
+- The header must show that decoding needs at most 180 MB of memory. This is worked out before any image is allocated. It refuses some honest files too, such as a PNG of over about 30 megapixels.
+- The file may be at most 100 MB.
+- Reading the header may take 60 seconds, so that a sleeping disk has time to start.
+- After that, a decode may take 10 seconds. It stops at its next read after that, usually well within a second. If at least half of the 10 seconds went to something other than reading the disk, the file has no thumbnail. Otherwise the disk was too slow.
+- Shelf cannot interrupt a disk read that hangs. Until it ends, no new thumbnail is made; those in the cache still load.
+- One decode runs at a time in the whole process. Other requests wait, and the wait does not count toward the 60 seconds in which a client must take the answer. A client that leaves gives up its place, or stops its decode. If the session ends during the wait, the answer is 404.
+- A decoder that panics fails that one thumbnail.
+
+**The cache.** Shelf keeps each thumbnail in `thumbs/` in its [state directory](config.md#the-state-directory), up to 512 MB in all. The oldest-made go first. The key is a SHA-256 of the folder's name, the path, the file's size and its modified time, so a file that changes gets a new thumbnail. A file replaced by another with the same size and modified time keeps its old one until that leaves the cache. The cache also remembers that a file has none, so it is not decoded again until it changes. It does not remember a disk that could not be read or was too slow, or a client that left. An entry that is damaged is made again. If the cache cannot be written, thumbnails are made for each request.
+
+**In the log.** Never a link, a path or a name:
+
+- `file has no thumbnail` (INFO) gives the reason, with the request ID: the file is too large, too slow, or not a good image. It is an ERROR if the decoder panicked, which is a bug.
+- `thumbnail cache cannot be written, thumbnails are made each time` (WARN) gives the cause, once. `thumbnail cache can be written again` (INFO) follows when a write works.
 
 ## Routes
 
@@ -169,3 +198,4 @@ The kernel's send buffer of a files connection is held at 128 KB. A write that w
 | app | GET | `/healthz` | `public` | no |
 | app | GET | `/static/{name}` | `public` | no |
 | files | GET | `/f/{link}`: the [file](#the-files-listener) that a viewing link names | `viewing-link` | no |
+| files | GET | `/f/{link}/thumb`: a [thumbnail](#thumbnails) of it | `viewing-link` | no |

@@ -6,12 +6,14 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+	"time"
 )
 
 // Contents are an open regular file inside a folder. Their errors hold no path.
 type Contents struct {
 	io.ReadSeekCloser
-	Size int64 // when it was opened
+	Size    int64     // when it was opened
+	ModTime time.Time // then too
 }
 
 // Open opens a file in the named folder for reading. p is a ValidPath. Anything
@@ -48,7 +50,7 @@ func (r *Roots) Open(name, p string) (*Contents, error) {
 		_ = f.Close() // nothing was read
 		return nil, ErrNotFound
 	}
-	return &Contents{ReadSeekCloser: pathless{f}, Size: info.Size()}, nil
+	return &Contents{ReadSeekCloser: pathless{f}, Size: info.Size(), ModTime: info.ModTime()}, nil
 }
 
 // openError is listError for a path that may change meanwhile: ENXIO is a socket

@@ -2,6 +2,7 @@ package content
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -41,10 +43,15 @@ type env struct {
 	open  func() *fsroot.Contents
 	calls []string
 
+	thumbs *cache
+
+	mu             sync.Mutex // for Open and Close
 	opened, closed int
 }
 
 func (e *env) Open(folder, path string) (*fsroot.Contents, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.calls = append(e.calls, folder+"/"+path)
 	text, ok := e.files[folder+"/"+path]
 	switch {
@@ -81,7 +88,12 @@ func (c counted) Seek(offset int64, whence int) (int64, error) {
 	return n, err
 }
 
-func (c counted) Close() error { c.e.closed++; return nil }
+func (c counted) Close() error {
+	c.e.mu.Lock()
+	defer c.e.mu.Unlock()
+	c.e.closed++
+	return nil
+}
 
 // wantClosed checks that files were opened since the last call, and all closed.
 func (e *env) wantClosed(t *testing.T, what string) {
@@ -114,12 +126,12 @@ func newEnv(t *testing.T, routes ...authz.Route) *env {
 // newEnvWith is newEnv with options that set changes.
 func newEnvWith(t *testing.T, set func(*Options), routes ...authz.Route) *env {
 	t.Helper()
-	e := &env{clock: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC), files: map[string]string{"media/a.jpg": "a photo"}}
+	e := &env{clock: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC), files: map[string]string{"media/a.jpg": "a photo"}, thumbs: newCache()}
 	e.store = session.NewStore(func() time.Time { return e.clock })
 	e.links = viewlink.New(e.store)
 	e.s = e.store.Create("alice")
 	log := reqlog.New(&e.log)
-	o := Options{Trusted: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, Links: e.links, Files: e, Log: log, WriteLimit: time.Minute}
+	o := Options{Trusted: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, Links: e.links, Files: e, Thumbs: e.thumbs, Log: log, WriteLimit: time.Minute}
 	if set != nil {
 		set(&o)
 	}
@@ -200,8 +212,14 @@ func TestRouteAudit(t *testing.T) {
 }
 
 // routeSamples is a request for every registered route, with LINK for a link to
-// media/a.jpg.
-var routeSamples = map[string]string{"GET /f/{link}": "/f/LINK"}
+// media/a.jpg, and what a GET gives.
+var routeSamples = map[string]struct {
+	path, body string
+	more       []string // headers of its own
+}{
+	"GET /f/{link}":       {"/f/LINK", "a photo", []string{"Accept-Ranges", "bytes"}},
+	"GET /f/{link}/thumb": {"/f/LINK/thumb", "smaller", nil},
+}
 
 // TestEveryRoute: each route answers with all headers, needs a link, and
 // answers every failure alike (INV-03, INV-05).
@@ -213,17 +231,19 @@ func TestEveryRoute(t *testing.T) {
 			t.Errorf("route %s has no sample request", key)
 			continue
 		}
-		e := newEnv(t)
-		at := func(link string) string { return strings.ReplaceAll(sample, "LINK", link) }
+		e := newEnvWith(t, func(o *Options) {
+			o.thumbnail = func(context.Context, io.Reader, int64) ([]byte, error) { return []byte("smaller"), nil }
+		})
+		at := func(link string) string { return strings.ReplaceAll(sample.path, "LINK", link) }
 		good := e.link(t, "media", "a.jpg")
 
 		for _, method := range []string{"GET", "HEAD"} {
 			rec := e.do(method, at(good), nil)
-			want := map[string]string{"GET": "a photo"}[method]
+			want := map[string]string{"GET": sample.body}[method]
 			if rec.Code != 200 || rec.Body.String() != want {
 				t.Errorf("%s %s: %d %q", method, key, rec.Code, rec.Body)
 			}
-			wantHeaders(t, method+" "+key, rec, "image/jpeg", "inline", "7", "Accept-Ranges", "bytes")
+			wantHeaders(t, method+" "+key, rec, "image/jpeg", "inline", "7", sample.more...)
 			if got := e.lastBytes(t); got != len(want) {
 				t.Errorf("%s %s: %d bytes in the log, want %d", method, key, got, len(want))
 			}
