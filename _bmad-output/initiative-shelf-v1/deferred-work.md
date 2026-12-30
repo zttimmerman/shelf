@@ -17,3 +17,7 @@
 - source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-view-media/tickets/story-open-a-photo-in-the-detailed-view-plan.md`
   summary: Before E04 adds a download, decide whether the saved file's name keeps control and text-direction characters.
   evidence: `disposition` in `internal/content/content.go` sends the real name, so `photo` + U+202E + `gpj.exe` can mislead in a save dialog. No page links to such a file yet; only an SVG opened by its own link is a download.
+
+- source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-view-media/tickets/story-open-a-photo-in-the-detailed-view-plan.md`
+  summary: Files leave Shelf's container at a third to a half of the speed of the author's Wi-Fi, so the largest 4K films may stutter.
+  evidence: Measured by the author on 2026-12-30 with one 258 MiB PNG, from the server to a Mac on the same Wi-Fi. SSH over the LAN 33.5 MB/s, SSH over Unraid's own Tailscale 36.1 MB/s, Shelf through its container's Tailscale 11.6 MiB/s (`curl`) and 19.6 MB/s (browser, from `duration_ms`). `wget` from Shelf's files port inside the container took 0.09 s, so Shelf's code and file access are not the cause. Not separated yet - `tailscaled --tun=userspace-networking`, Serve's HTTPS, and Docker's bridge network. Options - a newer Tailscale or larger UDP buffers; Unraid's own Tailscale (E01-REQ-57), which changes who Shelf trusts for identity (INV-10, threat S1) and needs a security review; NET_ADMIN and /dev/net/tun, which weakens E01-REQ-39. Look at it after story 2.2, with real films.
