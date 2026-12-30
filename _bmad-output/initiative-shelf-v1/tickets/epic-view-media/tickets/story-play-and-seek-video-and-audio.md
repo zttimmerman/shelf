@@ -86,4 +86,5 @@ Verify: on the author's iPhone, a test MP4 starts within 5 s over Tailscale and 
 - Result: 2026-12-30 — in the author's last 20 file requests, every media request was a range with status 206, and Shelf stopped none early. They cover 57 MB of video in about 4 s. The file is about 229 MB (author's estimate), so seeking did not download all of it (E02-REQ-25).
 - Result: 2026-12-30 (author) — the MP4 started within 5 s on the iPhone and the Mac (E02-REQ-31).
 - Result: 2026-12-30 (author) — an MP4 with E-AC-3 sound, going by its file name, shows its picture in Chrome with the sound icon greyed out, and pauses in a background tab. See `deferred-work.md`.
-- Open: a film of over an hour with a seek at the end. No `.mov` was tried, because the author has none; its row in the type table stays.
+- Result: 2026-12-30 (author) — a 43-minute MP4 with AAC sound, set to loop in Chrome on the Mac, still played and seeked after about 70 minutes on one page, so playing keeps the session past its idle hour (E02-REQ-26, E02-REQ-28). A loop, not one film of over an hour.
+- Open: no `.mov` was tried, because the author has none; its row in the type table stays.
