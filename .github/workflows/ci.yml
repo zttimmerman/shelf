@@ -80,6 +80,12 @@ jobs:
       # Random text as a Range header, for a file of any size.
       - name: Fuzz the byte ranges
         run: go test -run '^$' -fuzz '^FuzzRange$' -fuzztime 30s ./internal/content
+      # Random bytes as an image: the header parser, and the estimate against the
+      # memory that a decode takes (D5).
+      - name: Fuzz the image headers
+        run: go test -run '^$' -fuzz '^FuzzHeader$' -fuzztime 30s ./internal/media
+      - name: Fuzz the memory estimate
+        run: go test -run '^$' -fuzz '^FuzzEstimate$' -fuzztime 30s ./internal/media
       # The Chrome and chromedriver that the runner already has.
       - name: No script in a user's file runs in Chrome
         run: deploy/ci/check-browser.sh

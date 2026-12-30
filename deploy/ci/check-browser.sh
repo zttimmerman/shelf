@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # check-browser.sh runs TestBrowser (cmd/shelf) in Chrome: no script in a user's
-# HTML or SVG file runs, and the detailed view shows a photo and plays and seeks
-# video and audio (E02-REQ-23, E02-REQ-24, E02-REQ-25, threat I2). It is a shell
-# script because a Go test cannot start chromedriver (INV-02).
+# HTML or SVG file runs, the detailed view shows a photo and plays and seeks
+# video and audio, and a listing shows thumbnails and placeholders, as rows and
+# as a grid (E02-REQ-23, E02-REQ-24, E02-REQ-25, E02-REQ-32 to E02-REQ-35, threat
+# I2). It is a shell script because a Go test cannot start chromedriver (INV-02).
 #
 # Usage: deploy/ci/check-browser.sh
 # It needs Chrome and a chromedriver of the same version. GitHub's runner has

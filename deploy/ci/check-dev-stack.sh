@@ -16,6 +16,9 @@
 #     back in the same order, and its viewing link gives the file on the files
 #     port, and a range of it, but not once it is altered (E02-REQ-01,
 #     E02-REQ-05, E02-REQ-11, E02-REQ-25);
+#   - the sample photo's thumbnail comes through the proxy as a JPEG image, and
+#     not once its link is altered, and two requests for it leave one entry in
+#     Shelf's state directory (E02-REQ-32, E02-REQ-42, E02-REQ-45);
 #   - with --local, nothing answers on 127.0.0.1, where tailscaled forwards
 #     tailnet connections in production;
 #   - a client on another address gets "connection refused" from Shelf's app
@@ -130,7 +133,7 @@ want_no_errors() {
 }
 
 # want_home CURL... URL: alice's home page, with exactly her folders. It keeps
-# her session cookie for want_listing, want_search and want_photo.
+# her session cookie for the checks after it.
 want_home() {
 	local body links
 	body=$("$@" -c "$work/cookies" -w '\nstatus %{http_code}\n' 2>&1)
@@ -184,7 +187,7 @@ want_photo() {
 	for from in 'browse/photos?sort=size&dir=desc' 'search/photos?q=GRADIENT'; do
 		order=
 		[[ $from != browse/* ]] || order='?sort=size&amp;dir=desc'
-		view=$("${get[@]}" -b "$work/cookies" "$origin/$from" 2>&1 | grep -oE '"/view/photos/gradient\.png[^"]*"' | tr -d '"')
+		view=$("${get[@]}" -b "$work/cookies" "$origin/$from" 2>&1 | grep -oE '"/view/photos/gradient\.png[^"]*"' | sort -u | tr -d '"')
 		if [[ $view != "/view/photos/gradient.png$order" ]]; then
 			fail "$from links to ${view:-no photo}, want /view/photos/gradient.png$order"
 			continue
@@ -212,6 +215,35 @@ want_photo() {
 		fi
 		want_status "an altered viewing link" 404 "${get[@]}" "${link/\/f\/A//f/B}"
 	done
+}
+
+# want_thumb CURL... ORIGIN: the listing's thumbnail of the sample photo, twice,
+# with one entry in Shelf's cache after both. It is also her want_home session.
+# The caller defines thumb_files, which lists the cache's folder.
+want_thumb() {
+	local origin=${*: -1} link got i
+	local -a get=("${@:1:$#-1}")
+	link=$("${get[@]}" -b "$work/cookies" "$origin/browse/photos?view=grid" 2>&1 | grep -oE 'src="https://localhost:8443/f/[A-Za-z0-9_-]+/thumb"' | cut -d'"' -f2)
+	if [[ -z $link || $link == *$'\n'* ]]; then
+		fail "the listing of photos should have one thumbnail: ${link:-none}"
+		return
+	fi
+	for i in first second; do
+		rm -f "$work/thumb"
+		got=$("${get[@]}" -o "$work/thumb" -w '%{http_code} %{content_type}' "$link" 2>"$work/err")
+		if [[ $got == '200 image/jpeg' && $(head -c 3 "$work/thumb" | od -An -tx1) == ' ff d8 ff' ]]; then
+			ok "the photo's thumbnail, the $i time: $got"
+		else
+			fail "the photo's thumbnail, the $i time: ${got:-nothing}: $(cat "$work/err")"
+		fi
+	done
+	got=$(thumb_files)
+	if [[ $got =~ ^[0-9a-f]{64}$ ]]; then
+		ok "the thumbnail cache in the state directory has one entry"
+	else
+		fail "the thumbnail cache in the state directory should have one entry: ${got:-none}"
+	fi
+	want_status "an altered link to the thumbnail" 404 "${get[@]}" "${link/\/f\/A//f/B}"
 }
 
 # want_audit WHEN SIGNED_IN REFUSED: the audit lines so far, in the file and on
@@ -266,6 +298,10 @@ with_docker() {
 		rm -f "$work/audit.jsonl"
 		docker cp "$cid:/config/state/audit/audit.jsonl" "$work/audit.jsonl" >/dev/null 2>&1 && cat "$work/audit.jsonl"
 	}
+	thumb_files() {
+		rm -rf "$work/thumbs"
+		docker cp "$cid:/config/state/thumbs" "$work/thumbs" >/dev/null 2>&1 && ls -A "$work/thumbs"
+	}
 
 	want_no_errors "$(shelf_log)"
 	if out=$(docker cp "$cid:/config/state/audit/audit.jsonl" "$work/audit.jsonl" 2>&1) && [[ -f $work/audit.jsonl ]]; then
@@ -278,6 +314,7 @@ with_docker() {
 	want_listing curl "${curl_args[@]}" https://localhost
 	want_search curl "${curl_args[@]}" https://localhost
 	want_photo curl "${curl_args[@]}" https://localhost
+	want_thumb curl "${curl_args[@]}" https://localhost
 	want_audit "after alice's requests" 1 0
 	if ! STANDIN_LOGIN=mallory@example.com STANDIN_NAME=Mallory "${compose[@]}" up --detach --no-deps standin >"$work/up.log" 2>&1 ||
 		! wait_ready curl "${curl_args[@]}" https://localhost/healthz; then
@@ -355,6 +392,7 @@ locally() {
 	start_standin alice@example.com
 	shelf_log() { cat "$work/shelf.log"; }
 	audit_file() { cat "$work/config/state/audit/audit.jsonl"; }
+	thumb_files() { ls -A "$work/config/state/thumbs"; }
 
 	local -a own=(curl "${curl_args[@]}" --resolve "localhost:$port:$addr" --resolve "localhost:8443:$addr")
 	if ! wait_ready "${own[@]}" "https://localhost:$port/healthz"; then
@@ -381,6 +419,7 @@ locally() {
 	want_listing "${own[@]}" "https://localhost:$port"
 	want_search "${own[@]}" "https://localhost:$port"
 	want_photo "${own[@]}" "https://localhost:$port"
+	want_thumb "${own[@]}" "https://localhost:$port"
 	want_audit "after alice's requests" 1 0
 	kill "${pids[1]}" && wait "${pids[1]}" 2>/dev/null
 	start_standin mallory@example.com

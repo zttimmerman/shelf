@@ -8,17 +8,18 @@ import (
 )
 
 // table is file-types.md of the view-media epic, written out: what a file is
-// sent as, how, and what the detailed view shows it with.
+// sent as, how, what the detailed view shows it with, and
+// whether it has a thumbnail.
 var table = map[string]Type{
-	"jpg jpeg": {"image/jpeg", "inline", "picture"}, "png": {"image/png", "inline", "picture"}, "gif": {"image/gif", "inline", "picture"},
-	"webp": {"image/webp", "inline", "picture"}, "avif": {"image/avif", "inline", "picture"}, "bmp": {"image/bmp", "inline", "picture"},
-	"svg":     {"image/svg+xml", "attachment", "picture"},
-	"mp4 m4v": {"video/mp4", "inline", "video"}, "mov": {"video/quicktime", "inline", "video"}, "webm": {"video/webm", "inline", "video"},
-	"mp3": {"audio/mpeg", "inline", "audio"}, "m4a": {"audio/mp4", "inline", "audio"}, "aac": {"audio/aac", "inline", "audio"},
-	"wav": {"audio/wav", "inline", "audio"}, "flac": {"audio/flac", "inline", "audio"}, "ogg oga opus": {"audio/ogg", "inline", "audio"},
+	"jpg jpeg": {"image/jpeg", "inline", "picture", true}, "png": {"image/png", "inline", "picture", true}, "gif": {"image/gif", "inline", "picture", true},
+	"webp": {"image/webp", "inline", "picture", false}, "avif": {"image/avif", "inline", "picture", false}, "bmp": {"image/bmp", "inline", "picture", false},
+	"svg":     {"image/svg+xml", "attachment", "picture", false},
+	"mp4 m4v": {"video/mp4", "inline", "video", false}, "mov": {"video/quicktime", "inline", "video", false}, "webm": {"video/webm", "inline", "video", false},
+	"mp3": {"audio/mpeg", "inline", "audio", false}, "m4a": {"audio/mp4", "inline", "audio", false}, "aac": {"audio/aac", "inline", "audio", false},
+	"wav": {"audio/wav", "inline", "audio", false}, "flac": {"audio/flac", "inline", "audio", false}, "ogg oga opus": {"audio/ogg", "inline", "audio", false},
 	// Text is an attachment until its own route exists, and so is all the rest.
-	"txt md rtf log csv tsv json xml yaml yml toml ini conf cfg nfo srt vtt html htm css js sh py go sql": {"application/octet-stream", "attachment", ""},
-	"pdf mkv heic ts xhtml svgz mhtml swf exe zip jpg~ jpg\n":                                             {"application/octet-stream", "attachment", ""},
+	"txt md rtf log csv tsv json xml yaml yml toml ini conf cfg nfo srt vtt html htm css js sh py go sql": {"application/octet-stream", "attachment", "", false},
+	"pdf mkv heic ts xhtml svgz mhtml swf exe zip jpg~ jpg\n":                                             {"application/octet-stream", "attachment", "", false},
 }
 
 func TestTypeOf(t *testing.T) {
@@ -42,6 +43,16 @@ func TestTypeOf(t *testing.T) {
 	for _, p := range []string{"", ".", "README", "jpg", "a.", "a.jpg.", "a.jpg ", "a.jpg/b", "a. jpg", "a.jpg\x00"} {
 		if got := TypeOf(p); got != unknown {
 			t.Errorf("%q: %+v, want an unknown type", p, got)
+		}
+	}
+}
+
+func TestPlaceholder(t *testing.T) {
+	for name, want := range map[string]string{
+		"a.jpg": "picture", "a.webp": "picture", "a.svg": "picture", "a.mp4": "video", "a.mp3": "audio", "a.pdf": "file", "a.mkv": "file", "a.txt": "file", "README": "file",
+	} {
+		if got := TypeOf(name).Placeholder(); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
 		}
 	}
 }

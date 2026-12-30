@@ -38,20 +38,31 @@ type Options struct {
 	Trusted []netip.Addr // the same proxies as on the app listener (INV-10)
 	Links   *viewlink.Links
 	Files   Opener
+	Thumbs  Thumbs
 	Log     *slog.Logger
 
 	// WriteLimit is how long the client may take over one write of a file, of up
 	// to 64 KB. A response may take as long as it needs (threat D2).
 	WriteLimit time.Duration
+
+	// thumbnail stands in for media.Thumbnail in this package's tests.
+	thumbnail func(ctx context.Context, file io.Reader, size int64) ([]byte, error)
 }
 
-type listener struct{ Options }
+type listener struct {
+	Options
+	slot chan struct{} // holds the one thumbnail decode that may run
+}
 
 // Routes returns the files listener's route registry.
 func Routes(o Options) *authz.Registry {
-	l := listener{o}
+	if o.thumbnail == nil {
+		o.thumbnail = media.Thumbnail
+	}
+	l := listener{o, make(chan struct{}, 1)}
 	g := authz.NewFiles(l.authorize)
 	g.Add(authz.Route{Method: http.MethodGet, Pattern: viewlink.Prefix + "{link}", Access: authz.ViewingLink, Handler: http.HandlerFunc(l.file)})
+	g.Add(authz.Route{Method: http.MethodGet, Pattern: viewlink.Prefix + "{link}" + viewlink.Thumb, Access: authz.ViewingLink, Handler: http.HandlerFunc(l.thumb)})
 	return g
 }
 

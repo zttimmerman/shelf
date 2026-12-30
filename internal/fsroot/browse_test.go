@@ -19,6 +19,7 @@ import (
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
 	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/state"
 	"github.com/zttimmerman/shelf/internal/viewlink"
 	"github.com/zttimmerman/shelf/internal/web"
 )
@@ -32,12 +33,13 @@ const secret = "s3cr3t-m4rker"
 // and private, which sit side by side in base; bob only media.
 func browser(t *testing.T, base string) func(login, path string) (int, string) {
 	t.Helper()
-	open, _ := listeners(t, base)
+	open, _, _ := listeners(t, base)
 	return open
 }
 
-// listeners is browser, and a function that sends a GET to the files listener.
-func listeners(t *testing.T, base string) (open func(login, path string) (int, string), files func(path string) *httptest.ResponseRecorder) {
+// listeners is browser, a function that sends a GET to the files listener, and
+// Shelf's state directory.
+func listeners(t *testing.T, base string) (open func(login, path string) (int, string), files func(path string) *httptest.ResponseRecorder, own string) {
 	t.Helper()
 	c, err := config.Parse(strings.NewReader(fmt.Sprintf(`
 host = "shelf.example.ts.net"
@@ -73,7 +75,7 @@ access = "view"
 	for _, f := range c.Folders {
 		folders = append(folders, fsroot.Folder{Name: f.Name, Path: f.Path})
 	}
-	own := t.TempDir()
+	own = t.TempDir()
 	roots, problems := fsroot.Open(filepath.Join(own, "shelf.toml"), own, folders)
 	if len(problems) > 0 {
 		t.Fatal(problems)
@@ -82,7 +84,10 @@ access = "view"
 	log := reqlog.New(io.Discard)
 	sessions := session.NewStore(time.Now)
 	links := viewlink.New(sessions)
-	f, err := content.Handler(content.Options{Trusted: c.TrustedProxies, Links: links, Files: roots, Log: log})
+	thumbs := state.NewThumbs(own, log)
+	t.Cleanup(thumbs.Close)
+	f, err := content.Handler(content.Options{Trusted: c.TrustedProxies, Links: links, Files: roots, Log: log,
+		Thumbs: thumbs, WriteLimit: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +111,7 @@ access = "view"
 		f.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		return rec
 	}
-	return open, files
+	return open, files, own
 }
 
 func do(t *testing.T, errs ...error) {
@@ -142,8 +147,8 @@ func TestBrowseRealFolders(t *testing.T) {
 			`<td><a href="/browse/media/2024">2024</a></td><td>folder</td><td></td>`,
 			`<td><a href="/browse/media/to-trip">to-trip</a></td><td>folder</td>`,
 			`<td><a href="/view/media/%3Cimg%20src=x%20onerror=alert%281%29%3E.jpg">&lt;img src=x onerror=alert(1)&gt;.jpg</a></td><td>file</td><td>0 B</td>`,
-			`<tr><td>to-private</td><td>link</td><td></td><td></td></tr>`, // nothing about the target
-			`<tr><td>to-etc</td><td>link</td><td></td><td></td></tr>`,
+			`<td>to-private</td><td>link</td><td></td><td></td></tr>`, // nothing about the target
+			`<td>to-etc</td><td>link</td><td></td><td></td></tr>`,
 			`<td>fifo</td><td>other</td><td></td>`,
 		} {
 			if code != 200 || !strings.Contains(body, want) {
@@ -192,6 +197,9 @@ func TestBrowseManyFiles(t *testing.T) {
 	if n := strings.Count(body, "<td>file</td>"); code != 200 || n != 1000 {
 		t.Errorf("%d, %d files listed", code, n)
 	}
+	if n := strings.Count(body, "/thumb\""); n != 1000 {
+		t.Errorf("%d thumbnails, want 1,000", n)
+	}
 }
 
 // TestBrowseNamesOnly: a folder that Shelf can read but not enter shows its
@@ -213,11 +221,11 @@ func TestBrowseNamesOnly(t *testing.T) {
 	open := browser(t, base)
 	for path, want := range map[string][]string{
 		"/browse/media/closed": {
-			`<tr><td>a.jpg</td><td>unknown</td><td></td><td></td></tr>`,
-			`<tr><td>sub</td><td>unknown</td><td></td><td></td></tr>`,
+			`<td>a.jpg</td><td>unknown</td><td></td><td></td></tr>`,
+			`<td>sub</td><td>unknown</td><td></td><td></td></tr>`,
 			"Some entries could not be read",
 		},
-		"/browse/media":          {`<tr><td>to-photo</td><td>link</td><td></td><td></td></tr>`, "Some entries could not be read"},
+		"/browse/media":          {`<td>to-photo</td><td>link</td><td></td><td></td></tr>`, "Some entries could not be read"},
 		"/search/media?q=to-pho": {"No names found", "Some folders or links could not be read"},
 	} {
 		code, body := open("alice", path)

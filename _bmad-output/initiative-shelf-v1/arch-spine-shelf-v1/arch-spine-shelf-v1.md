@@ -86,9 +86,10 @@ flowchart TD
   vl --> sess
   audit --> state
   media --> state
+  main --> state
 ```
 
-*Arrows point from caller to callee. Nothing calls `cmd/shelf` or the listeners.*
+*Arrows point from caller to callee. `cmd/shelf` makes the thumbnail cache in `state` and hands it to `content`, which knows it only as an interface. `media --> state` is E03's, for the wasm compile cache. Nothing calls `cmd/shelf` or the listeners.*
 
 | Module | Owns | Invariants |
 |---|---|---|
@@ -98,12 +99,12 @@ flowchart TD
 | `authz` | Groups, rules, the route registry and the per-file check | INV-03, AD-3 |
 | `fsroot` | The only filesystem access: named roots on `os.Root`, path validation, Landlock | INV-01, INV-04, INV-12 |
 | `web` | App routes, `html/template` pages, CSRF and `Origin` checks, static assets | INV-06, INV-07 |
-| `content` | Files-port routes; serves bytes, whole or a range, with the content headers, for as long as the client takes them and the session is active; takes access only from a viewing link, never from a cookie or a login; runs the `identity` filter, so that only a trusted proxy names the source address | INV-05, INV-10, AD-2 |
+| `content` | Files-port routes; serves bytes, whole or a range, with the content headers, for as long as the client takes them and the session is active; takes access only from a viewing link, never from a cookie or a login; makes and caches thumbnails: their key, one decode at a time, and the session check after a wait; runs the `identity` filter, so that only a trusted proxy names the source address | INV-05, INV-10, AD-2 |
 | `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
 | `media` | The table of file types; image thumbnails ([ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)), the wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |
 | `reqlog` | The request log, request IDs and generic error answers | INV-14 |
-| `state` | All of Shelf's own files, in `/config/state` and nowhere else under `/config`: the audit log (`audit/`), the wasm compile cache and the thumbnail cache. Never receives a request-derived path | INV-01 exception |
+| `state` | All of Shelf's own files, in `/config/state` and nowhere else under `/config`: the audit log (`audit/`), the wasm compile cache and the thumbnail cache. Never receives a request-derived path: a thumbnail's key is 32 bytes | INV-01 exception |
 
 - **Entity ownership:** the config owns accounts, groups, rules and folder names. Shelf holds sessions in memory (AD-5). Viewing links are signed and checked against the active sessions, so they need no storage of their own ([viewing links ADR](../decision-record-viewing-links/decision-record-viewing-links.md)). Files belong to the filesystem, reached only through `fsroot`. `media` receives an open file handle, never a path.
 - **Auth backbone:** every request on the app port goes identity, then session, then route permission, then `authz` per file. The files port trusts only a viewing link.

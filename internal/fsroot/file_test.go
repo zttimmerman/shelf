@@ -26,6 +26,9 @@ func readAll(t *testing.T, r *Roots, p string) (string, error) {
 	if err != nil {
 		t.Fatalf("%.40q: %v", p, err)
 	}
+	if f.ModTime.IsZero() {
+		t.Errorf("%.40q: no time", p)
+	}
 	if int64(len(b)) != f.Size {
 		t.Errorf("%.40q: %d bytes, but size %d", p, len(b), f.Size)
 	}

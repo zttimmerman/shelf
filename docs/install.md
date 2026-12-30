@@ -51,7 +51,7 @@ Leave `trusted_proxies`, `files_port`, `app_port` and the listen ports as they a
 |---|---|---|---|
 | the folder itself | root | 0755 | If Shelf's user owned it, a bug in Shelf could put another `shelf.toml` in place. Shelf logs a `config warning` at start if its user can |
 | `shelf.toml` | root | 0644 | The access rules. Shelf reads them and can never change them |
-| `state/` | 99:100 | 0700 | Shelf's own files: for now, the [audit log](audit.md) |
+| `state/` | 99:100 | 0700 | Shelf's own files: the [audit log](audit.md) in `audit/`, and up to 512 MB of thumbnails in `thumbs/` |
 | `tailscale/` | 99:100 | 0700 | Tailscale's state. Keep it private: with a copy, someone else can act as this device |
 
 Nothing else belongs there. Shelf runs as 99:100, Unraid's `nobody:users`. Always edit `shelf.toml` in a terminal as root: an edit through a network share can change its owner. Shelf reads it only when it starts, so restart the container after a change.
@@ -73,7 +73,7 @@ In Unraid, open **Docker**, click **Add Container** and choose **shelf** under *
   - it does **not** notice one that comes by another path to the same disk, such as `/mnt/cache/appdata/shelf` or `/mnt/disk1/appdata/shelf` when `/config` is `/mnt/user/appdata/shelf`;
   - it does **not** notice a mount deeper inside a folder that shows them, such as one at `/data/media/x`. This includes a folder above appdata if appdata is a filesystem of its own inside it, such as a ZFS dataset: Docker shows that as a mount deeper inside;
   - it does **not** notice a folder that shares its source with a separate mount below `/config`, other than `/config/state`. So do not mount `/config/tailscale` from elsewhere;
-- keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges.
+- keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges. If you add a memory limit, leave room: Shelf alone can take about 200 MB for a moment while it makes a thumbnail of a large photo, and Tailscale runs in the same container.
 
 Click **Apply**, and turn on **Autostart**.
 
@@ -207,6 +207,7 @@ Shelf keeps nothing outside `/config`, so Unraid's Appdata Backup plugin is enou
 - The plugin's **retention setting** limits how much off-box history you have.
 - The plugin **stops the container** while it runs. That ends every session, until the next request signs in again.
 - **Never move or delete rotated audit files** (`state/audit/audit-NNNNNN.jsonl`). Shelf deletes old ones itself. If you do it, their numbers come round again, and a backup may already hold those names.
+- **Leave the thumbnails out.** `state/thumbs/` can take 512 MB, and Shelf makes them again. Exclude its full path, `/mnt/user/appdata/shelf/state/thumbs`, in the plugin's settings for the `shelf` container. They are small copies of your photos, so if you do keep them in a backup, keep it as private as the photos.
 - The backup also holds `tailscale/`, so keep it as private as the server. After a restore, check the owners and modes in step 3.
 
 ## Logs

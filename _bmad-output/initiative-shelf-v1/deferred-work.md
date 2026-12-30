@@ -33,3 +33,7 @@
 - source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-view-media/tickets/story-play-and-seek-video-and-audio-plan.md`
   summary: The detailed view says nothing when a video plays without its sound.
   evidence: The browser reports no error in that case (the film above). A notice needs a sign that works across browsers. Chrome and Safari do not offer the same one, so check that first, and do not warn about a video that has no sound at all.
+
+- source_plan: `_bmad-output/initiative-shelf-v1/tickets/epic-view-media/tickets/story-see-thumbnails-in-a-listing-plan.md`
+  summary: Cap the thumbnail requests that wait for their turn, and refuse a request with a body on the files port.
+  evidence: Each waiting request holds an open file and a connection, with no cap (threat D2). net/http does not notice that a client has left while a declared body is unread, so its decode still runs. It needs a signed-in account, and in v1 only the author's signs in; do it before a wider release. Medium then. A disk read that hangs (unverified on the server) holds the one decode slot, and every new thumbnail waits.

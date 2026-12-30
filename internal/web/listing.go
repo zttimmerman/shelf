@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zttimmerman/shelf/internal/fsroot"
+	"github.com/zttimmerman/shelf/internal/media"
 	assets "github.com/zttimmerman/shelf/web"
 )
 
@@ -38,18 +39,19 @@ const (
 	byTime = "time"
 )
 
-// order is how a listing is sorted.
+// order is how a listing is sorted and laid out.
 type order struct {
 	key    string
 	desc   bool
-	chosen bool // the address asks for it, so links on the page keep it
+	chosen bool // the address asks for the sorting, so links on the page keep it
+	grid   bool // as a grid, and not as rows. Every link keeps that too
 }
 
 // orderOf reads the order from the address. A missing or unknown value is the
-// default: by name, ascending.
+// default: by name, ascending, as rows.
 func orderOf(r *http.Request) order {
 	q := r.URL.Query()
-	o := order{key: byName}
+	o := order{key: byName, grid: q.Get("view") == "grid"}
 	switch k := q.Get("sort"); k {
 	case byName, bySize, byTime:
 		o.key, o.chosen = k, true
@@ -63,22 +65,36 @@ func orderOf(r *http.Request) order {
 	return o
 }
 
-// query is the end of an address that keeps the order.
+// query is the end of an address that keeps the order and the layout.
 func (o order) query() string {
-	if !o.chosen {
+	var out []string
+	if o.chosen {
+		dir := "asc"
+		if o.desc {
+			dir = "desc"
+		}
+		out = append(out, "sort="+o.key, "dir="+dir)
+	}
+	if o.grid {
+		out = append(out, "view=grid")
+	}
+	if len(out) == 0 {
 		return ""
 	}
-	dir := "asc"
-	if o.desc {
-		dir = "desc"
-	}
-	return "?sort=" + o.key + "&dir=" + dir
+	return "?" + strings.Join(out, "&")
+}
+
+// layout is the link that shows the same page as rows or as a grid.
+func (o order) layout(name string, grid bool, page string) assets.Layout {
+	next := o
+	next.grid = grid
+	return assets.Layout{Name: name, Path: page + next.query(), Current: grid == o.grid}
 }
 
 // column is the header that sorts by key: first ascending, then the other way
 // round each time.
 func (o order) column(name, key, page string) assets.Column {
-	next := order{key: key, chosen: true}
+	next := order{key: key, chosen: true, grid: o.grid}
 	c := assets.Column{Name: name}
 	if o.key == key {
 		next.desc = !o.desc
@@ -166,19 +182,24 @@ func pagePath(route, folder, p string) string {
 	return out
 }
 
-// folderData builds the page of the directory p from its entries.
-func folderData(folder, p string, o order, entries []fsroot.Entry) assets.FolderData {
+// folderData builds the page of the directory p from its entries. It reads no
+// file: thumb gives the address of a file's thumbnail, or "", from its path.
+func folderData(folder, p string, o order, entries []fsroot.Entry, thumb func(p string) string) assets.FolderData {
 	o.sort(entries)
 	page := browsePath(folder, p)
 	d := assets.FolderData{Name: shown(folder), Search: assets.SearchForm{Action: searchPath(folder, p)}, Columns: []assets.Column{
 		o.column("Name", byName, page), {Name: "Type"}, o.column("Size", bySize, page), o.column("Modified", byTime, page),
-	}}
+	}, Grid: o.grid, Layouts: []assets.Layout{o.layout("Rows", false, page), o.layout("Grid", true, page)}}
 	if p != "." {
 		d.Path = shownPath(p)
 		d.Up = browsePath(folder, path.Dir(p)) + o.query()
 	}
 	for _, e := range entries {
-		x := assets.Entry{Name: shown(e.Name), Kind: string(e.Kind)}
+		x := assets.Entry{Name: shown(e.Name), Kind: string(e.Kind), Placeholder: string(e.Kind)}
+		t := media.TypeOf(e.Name)
+		if e.Kind == fsroot.File {
+			x.Placeholder = t.Placeholder()
+		}
 		// A name that no valid path can hold is shown without a link.
 		if self := path.Join(p, e.Name); fsroot.ValidPath(e.Name) {
 			switch e.Kind {
@@ -186,6 +207,9 @@ func folderData(folder, p string, o order, entries []fsroot.Entry) assets.Folder
 				x.Path = browsePath(folder, self) + o.query()
 			case fsroot.File:
 				x.Path = viewPath(folder, self) + o.query()
+				if t.Thumbnail {
+					x.Thumb = thumb(self)
+				}
 			}
 		}
 		if e.Kind == fsroot.File {

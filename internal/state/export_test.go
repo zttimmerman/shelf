@@ -36,3 +36,6 @@ func (a *Audit) LiveFD() uintptr {
 	defer a.mu.Unlock()
 	return a.live.Fd()
 }
+
+// SetLimit gives the cache another limit than 512 MB.
+func (t *Thumbs) SetLimit(n int64) { t.limit = n }

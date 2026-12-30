@@ -23,6 +23,9 @@ import (
 // Prefix is the path on the files port that a link comes after.
 const Prefix = "/f/"
 
+// Thumb comes after a link, for the thumbnail of its file.
+const Thumb = "/thumb"
+
 const (
 	version = 1
 	view    = "view" // the purpose of a link that shows a file

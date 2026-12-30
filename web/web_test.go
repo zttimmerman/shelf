@@ -30,8 +30,11 @@ var samples = map[string][]any{
 		Search:  SearchForm{Action: "javascript:alert(1)", Query: evil},
 		Notices: []string{evil},
 		Columns: []Column{{Name: evil, Path: "javascript:alert(1)", Sorted: evil}, {Name: evil}},
+		Grid:    true,
+		Layouts: []Layout{{Name: evil, Path: "javascript:alert(1)", Current: true}, {Name: evil, Path: "/browse/" + evil}},
 		Entries: []Entry{
-			{Name: evil, Path: "/browse/" + evil, Kind: evil, Size: evil, Time: evil, TimeText: evil},
+			{Name: evil, Path: "/browse/" + evil, Kind: evil, Size: evil, Time: evil, TimeText: evil, Placeholder: evil, Thumb: "https://files.example/f/" + evil},
+			{Name: evil, Thumb: "javascript:alert(1)"},
 			{Name: evil, Path: "javascript:alert(1)"}, {Name: `<img src=x onerror=alert(1)>.jpg`},
 		},
 	}},

@@ -48,7 +48,7 @@ func notices(body string) []string {
 	return out
 }
 
-var rowRe = regexp.MustCompile(`<tr><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td>([^<]*)</td><td>(?:<time datetime="([^"]*)">([^<]*)</time>)?</td></tr>`)
+var rowRe = regexp.MustCompile(`<tr><td class="pic">.*?</td><td>(?:<a href="([^"]*)">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td>([^<]*)</td><td>(?:<time datetime="([^"]*)">([^<]*)</time>)?</td></tr>`)
 
 // rows returns the listing's rows: link, name, kind, size, time and its text.
 func rows(t *testing.T, body string) [][]string {
@@ -60,7 +60,7 @@ func rows(t *testing.T, body string) [][]string {
 		}
 		out = append(out, m[1:])
 	}
-	if n := strings.Count(body, "<tr><td>"); n != len(out) {
+	if n := strings.Count(body, `<tr><td class="pic">`); n != len(out) {
 		t.Fatalf("%d rows, but %d read:\n%s", n, len(out), body)
 	}
 	if p := pagecheck.Check(body); len(p) > 0 {
@@ -120,6 +120,173 @@ func TestListingRows(t *testing.T) {
 	body = e.do(request{login: alice, path: "/browse/media/empty"}).Body.String()
 	if len(rows(t, body)) != 0 || !strings.Contains(body, "This folder is empty") || !strings.Contains(body, `href="/browse/media">Up`) {
 		t.Errorf("empty folder: %s", body)
+	}
+}
+
+// pics returns what the first cell of each row holds: its link, the placeholder
+// and the thumbnail's viewing link.
+func pics(t *testing.T, body string) [][]string {
+	t.Helper()
+	re := regexp.MustCompile(`<tr><td class="pic">(?:<a href="([^"]*)" tabindex="-1" aria-hidden="true">)?<span class="thumb ([a-z]+)">(?:<img loading="lazy" src="` + regexp.QuoteMeta(filesOrigin) + `/f/([A-Za-z0-9_-]+)/thumb" alt="">)?</span>(?:</a>)?</td><td>`)
+	var out [][]string
+	for _, m := range re.FindAllStringSubmatch(body, -1) {
+		out = append(out, []string{html.UnescapeString(m[1]), m[2], m[3]})
+	}
+	if n := strings.Count(body, `<tr><td class="pic">`); n != len(out) {
+		t.Fatalf("%d rows, but %d pictures read:\n%s", n, len(out), body)
+	}
+	return out
+}
+
+// TestThumbnails: JPEG, PNG and GIF files have a thumbnail and everything else a
+// placeholder for its kind, and each leads where the name does (E02-REQ-32,
+// E02-REQ-33). No file is opened.
+func TestThumbnails(t *testing.T) {
+	e := newEnv(t, "")
+	cookie := e.signIn(t, alice)
+	var entries []fsroot.Entry
+	want := map[string][2]string{ // the placeholder, and whether there is a thumbnail
+		"a.jpg": {"picture", "yes"}, "B.JPEG": {"picture", "yes"}, "c d?.png": {"picture", "yes"}, "e.gif": {"picture", "yes"},
+		"f.webp": {"picture"}, "g.svg": {"picture"}, "h.mp4": {"video"}, "i.mp3": {"audio"}, "j.pdf": {"file"}, "k": {"file"}, `back\slash.jpg`: {"picture"},
+		strings.Repeat("a", 250) + ".jpg": {"picture", "yes"},
+	}
+	for name := range want {
+		entries = append(entries, fsroot.Entry{Name: name, Kind: fsroot.File, ModTime: at(1)})
+	}
+	for name, kind := range map[string]fsroot.Kind{"folder.jpg": fsroot.Dir, "link.jpg": fsroot.Link, "pipe.jpg": fsroot.Other, "odd.jpg": fsroot.Unknown} {
+		entries = append(entries, fsroot.Entry{Name: name, Kind: kind})
+		want[name] = [2]string{string(kind)}
+	}
+	e.files.dirs = map[string][]fsroot.Entry{"media/a/b": entries}
+	seen := map[string]bool{}
+	for _, query := range []string{"", "?view=grid"} {
+		body := e.do(request{login: alice, cookie: cookie, path: "/browse/media/a/b" + query}).Body.String()
+		names, pics := rows(t, body), pics(t, body)
+		if len(names) != len(want) {
+			t.Fatalf("%d rows, want %d", len(names), len(want))
+		}
+		for i, row := range names {
+			name, pic := row[1], pics[i]
+			if pic[0] != row[0] || pic[1] != want[name][0] || (pic[2] != "") != (want[name][1] != "") {
+				t.Errorf("%s leads to %q, and its picture is %q, want %q", name, row[0], pic, want[name])
+			}
+			if pic[2] == "" {
+				continue
+			}
+			if got, ok := e.links.Verify(pic[2]); !ok || got.Folder != "media" || got.Path != "a/b/"+name || seen[pic[2]] {
+				t.Errorf("%s: a link to %q", name, got.Path)
+			}
+			seen[pic[2]] = true
+		}
+	}
+	for _, call := range e.files.calls {
+		if strings.HasPrefix(call, "open") {
+			t.Errorf("the listing opened a file: %s", call)
+		}
+	}
+
+	// A path that no link can hold gets the placeholder.
+	deep := strings.Repeat(strings.Repeat("a", 250)+"/", 28) + "b"
+	e.files.dirs = map[string][]fsroot.Entry{"media/" + deep: {{Name: "a.jpg", Kind: fsroot.File}}}
+	rec := e.do(request{login: alice, cookie: cookie, path: "/browse/media/" + deep})
+	if got := pics(t, rec.Body.String()); rec.Code != 200 || len(got) != 1 || got[0][1] != "picture" || got[0][2] != "" {
+		t.Errorf("a long path: %d, %q", rec.Code, got)
+	}
+}
+
+// TestThumbnailAccess: an account without the folder gets no link to a thumbnail
+// in it (E02-REQ-45, threat I1).
+func TestThumbnailAccess(t *testing.T) {
+	e := newEnv(t, "")
+	e.files.dirs = map[string][]fsroot.Entry{"private/.": {{Name: "a.jpg", Kind: fsroot.File}}, "media/.": {{Name: "b.jpg", Kind: fsroot.File}}}
+	if got := pics(t, e.do(request{login: alice, path: "/browse/private"}).Body.String()); len(got) != 1 || got[0][2] == "" {
+		t.Fatalf("alice sees %q, so this checks nothing", got)
+	}
+	cookie := e.signIn(t, bob)
+	rec := e.do(request{login: bob, cookie: cookie, path: "/browse/private"})
+	wantErrorPage(t, rec, 404, e.lastID(t))
+	for _, path := range []string{"/", "/browse/private", "/browse/media", "/browse/kids", "/search/media?q=jpg"} {
+		body := e.do(request{login: bob, cookie: cookie, path: path}).Body.String()
+		for _, m := range regexp.MustCompile(`/f/([A-Za-z0-9_-]+)`).FindAllStringSubmatch(body, -1) {
+			if got, ok := e.links.Verify(m[1]); !ok || got.Folder != "media" {
+				t.Errorf("bob's %s has a link to %s/%s", path, got.Folder, got.Path)
+			}
+		}
+	}
+}
+
+// TestGrid: the choice stays in every link of the listing and the detailed view,
+// and changes only how the page looks (E02-REQ-34).
+func TestGrid(t *testing.T) {
+	e := newEnv(t, "")
+	cookie := e.signIn(t, alice)
+	e.files.dirs = map[string][]fsroot.Entry{"media/sub": mixed}
+	e.files.regular = []string{"media/sub/a.txt"}
+	e.files.listing = fsroot.Listing{Limited: true}
+	get := func(path string) string {
+		t.Helper()
+		rec := e.do(request{login: alice, cookie: cookie, path: path})
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	link := func(path, text string, current bool) string {
+		mark := ""
+		if current {
+			mark = ` aria-current="true"`
+		}
+		return `<a href="` + html.EscapeString(path) + `"` + mark + `>` + text + `</a>`
+	}
+	for _, c := range []struct {
+		query      string
+		grid       bool
+		rows, cols string // the two layout links' queries
+	}{
+		{"", false, "", "?view=grid"},
+		{"?view=rows", false, "", "?view=grid"}, {"?view=GRID", false, "", "?view=grid"}, {"?view=%22%3E", false, "", "?view=grid"},
+		{"?view=grid", true, "", "?view=grid"},
+		{"?sort=size&dir=desc", false, "?sort=size&dir=desc", "?sort=size&dir=desc&view=grid"},
+		{"?view=grid&dir=desc&sort=size", true, "?sort=size&dir=desc", "?sort=size&dir=desc&view=grid"},
+	} {
+		body := get("/browse/media/sub" + c.query)
+		if got := strings.Contains(body, `<table class="listing files grid">`); got != c.grid || !got && !strings.Contains(body, `<table class="listing files">`) {
+			t.Errorf("%s: a grid %v, want %v", c.query, got, c.grid)
+		}
+		for _, want := range []string{link("/browse/media/sub"+c.rows, "Rows", !c.grid), link("/browse/media/sub"+c.cols, "Grid", c.grid)} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: no %s in %s", c.query, want, body)
+			}
+		}
+		// Everything else on the page keeps the choice.
+		body = strings.Replace(body, link("/browse/media/sub"+c.rows, "Rows", !c.grid), "", 1)
+		body = strings.Replace(body, link("/browse/media/sub"+c.cols, "Grid", c.grid), "", 1)
+		n := 0
+		for _, m := range regexp.MustCompile(`href="(/(?:browse|view)/[^"]*)"`).FindAllStringSubmatch(body, -1) {
+			if n++; strings.HasSuffix(html.UnescapeString(m[1]), "view=grid") != c.grid {
+				t.Errorf("%s: the link %s", c.query, m[1])
+			}
+		}
+		if n != 1+3+2*7 { // Up, the headers, and each folder and file twice
+			t.Errorf("%s: %d links", c.query, n)
+		}
+
+		// The same entries, order and notices.
+		other := get("/browse/media/sub" + c.rows)
+		if a, b := names(rows(t, body)), names(rows(t, other)); a != b || !slices.Equal(notices(body), notices(other)) || len(notices(body)) != 1 {
+			t.Errorf("%s shows %q and %q, want %q and %q", c.query, a, notices(body), b, notices(other))
+		}
+
+		// And back from the detailed view.
+		file := html.UnescapeString(regexp.MustCompile(`href="(/view/media/sub/a\.txt[^"]*)"`).FindStringSubmatch(body)[1])
+		back := html.UnescapeString(regexp.MustCompile(`<a class="up" href="([^"]*)"`).FindStringSubmatch(get(file))[1])
+		want := "/browse/media/sub" + c.rows
+		if c.grid {
+			want = "/browse/media/sub" + c.cols
+		}
+		if back != want {
+			t.Errorf("%s: %s leads back to %s, want %s", c.query, file, back, want)
+		}
 	}
 }
 
