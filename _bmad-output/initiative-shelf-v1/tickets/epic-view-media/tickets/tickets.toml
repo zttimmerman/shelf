@@ -1,0 +1,76 @@
+# E02 stories. Table order is build order: one lane, agreed by the author on 2026-12-29. `after` names real prerequisites only.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Open a photo in the detailed view"
+description = "A permitted account opens a photo from a listing or search result at its own address, loaded through a signed viewing link on the files port. Every file response carries the content headers, and a browser test proves that no script in a user file runs."
+verify = "In the dev stack a photo opens from the listing and from a search, and the folder link goes back in the same order; an altered link, or one from an ended session, gives 404; the browser test passes in CI."
+covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-05", "E02-REQ-06", "E02-REQ-07", "E02-REQ-08", "E02-REQ-09", "E02-REQ-10", "E02-REQ-11", "E02-REQ-12", "E02-REQ-13", "E02-REQ-14", "E02-REQ-15", "E02-REQ-16", "E02-REQ-17", "E02-REQ-18", "E02-REQ-19", "E02-REQ-20", "E02-REQ-21", "E02-REQ-22", "E02-REQ-23"]
+okrs = ["OKR-1"]
+invariants = ["INV-01", "INV-03", "INV-04", "INV-05", "INV-06", "INV-08", "INV-10", "INV-14", "INV-15"]
+context = ["_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md", "_bmad-output/initiative-shelf-v1/decision-record-viewing-links/decision-record-viewing-links.md", "_bmad-output/initiative-shelf-v1/decision-record-csp-files-port/decision-record-csp-files-port.md", "_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md", "_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "docs/routes.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Play and seek video and audio"
+description = "Video and audio play and seek in the browser's own player, and a long film neither stops nor loses its session while it plays. The author checks their test files on their iPhone and Mac."
+verify = "On the author's iPhone a test MP4 starts within 5 s over Tailscale and seeks without a full download; in CI, a stuck client is dropped after 60 s and a playing one is not."
+covers = ["E02-REQ-07", "E02-REQ-24", "E02-REQ-25", "E02-REQ-26", "E02-REQ-27", "E02-REQ-28", "E02-REQ-29", "E02-REQ-30", "E02-REQ-31"]
+okrs = ["OKR-3", "OKR-4"]
+invariants = ["INV-03", "INV-05", "INV-08"]
+context = ["_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md", "_bmad-output/initiative-shelf-v1/decision-record-viewing-links/decision-record-viewing-links.md", "_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md", "_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
+after = [1]
+hitl = true
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "See thumbnails in a listing"
+description = "Listings show thumbnails of JPEG, PNG and GIF files, as rows or as a grid, made under hard limits and kept in a capped cache. Every other type shows a placeholder."
+verify = "In the dev stack a photo folder shows upright thumbnails as rows and as a grid; in CI, the crafted images are refused or stopped in time while Shelf keeps serving."
+covers = ["E02-REQ-32", "E02-REQ-33", "E02-REQ-34", "E02-REQ-35", "E02-REQ-36", "E02-REQ-37", "E02-REQ-38", "E02-REQ-39", "E02-REQ-40", "E02-REQ-41", "E02-REQ-42", "E02-REQ-43", "E02-REQ-44", "E02-REQ-45"]
+okrs = ["OKR-1"]
+invariants = ["INV-01", "INV-03", "INV-05", "INV-07", "INV-15"]
+context = ["_bmad-output/initiative-shelf-v1/decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md", "_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md", "_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md", "_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "docs/routes.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Move between files"
+description = "From the detailed view, the account moves to the next or previous file that Shelf can show, in the listing's order, by link or by swiping a photo. The author checks swiping on their iPhone."
+verify = "On the author's iPhone, swiping moves through a folder of photos in the listing's order and stops at both ends, and a zoomed photo pans without changing the file."
+covers = ["E02-REQ-46", "E02-REQ-47", "E02-REQ-48", "E02-REQ-49"]
+okrs = ["OKR-1"]
+invariants = ["INV-03", "INV-06"]
+context = ["_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md", "_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "docs/routes.md", "docs/security-invariants.md"]
+after = [3]
+hitl = true
+risk = "low"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Read a text file"
+description = "A text file opens in the detailed view as plain source, inside a sandboxed frame from the files port, up to its first 1 MB. The author first checks on their iPhone that framed text scrolls and reads well."
+verify = "On the author's iPhone a long text file scrolls and reads well in the detailed view; in CI, a framed file that holds HTML and script runs nothing."
+covers = ["E02-REQ-23", "E02-REQ-50", "E02-REQ-51", "E02-REQ-52", "E02-REQ-53", "E02-REQ-54", "E02-REQ-55"]
+okrs = ["OKR-1"]
+invariants = ["INV-03", "INV-05", "INV-06"]
+context = ["_bmad-output/initiative-shelf-v1/decision-record-text-frame/decision-record-text-frame.md", "_bmad-output/initiative-shelf-v1/review-e02-security-2026-12-29.md", "_bmad-output/initiative-shelf-v1/decision-record-csp-files-port/decision-record-csp-files-port.md", "_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md", "_bmad-output/initiative-shelf-v1/arch-spine-shelf-v1/arch-spine-shelf-v1.md", "docs/routes.md", "docs/security-invariants.md", "_bmad-output/initiative-shelf-v1/threat-model.md"]
+after = [4]
+hitl = true
+risk = "high"
+refine = true
