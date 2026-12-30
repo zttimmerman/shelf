@@ -1,7 +1,7 @@
 ---
 title: "Shelf v1 — Architecture Spine"
 template: arch-spine
-version: 1.2.0
+version: 1.3.0
 status: final
 created: "2026-12-21"
 updated: "2026-12-29"
@@ -97,7 +97,7 @@ flowchart TD
 | `web` | App routes, `html/template` pages, CSRF and `Origin` checks, static assets | INV-06, INV-07 |
 | `content` | Files-port routes; serves bytes with the content headers; ignores cookies and identity headers | INV-05, AD-2 |
 | `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
-| `media` | The wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
+| `media` | Image thumbnails ([ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)), the wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |
 | `reqlog` | The request log, request IDs and generic error answers | INV-14 |
 | `state` | All of Shelf's own files, in `/config/state` and nowhere else under `/config`: the audit log (`audit/`), the wasm compile cache and the thumbnail cache. Never receives a request-derived path | INV-01 exception |
@@ -266,7 +266,7 @@ Versions checked on 2026-12-21.
 | Limit | Target | Basis |
 |---|---|---|
 | Container image | ≤ 150 MB unpacked | about 98 MB today: Tailscale 79 MB, Shelf 10 MB, Alpine 8 MB. The rest is for the ffmpeg wasm and the HEIC decoder. (Amended by the author, 2026-12-25: the first limit, 60 MB, did not count Tailscale) |
-| Memory, nothing playing | ≤ 100 MB | the engine loads on first use and unloads after 10 minutes idle |
+| Memory, nothing playing | ≤ 100 MB; about 200 MB while one large thumbnail is made | the engine loads on first use and unloads after 10 minutes idle. (Amended by the author, 2026-12-29: [thumbnail decoding ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)) |
 | Memory, playing | ≤ 600 MB | engine about 170 MB, plus 3 wasm slots of 128 MB |
 | Startup | ≤ 2 s to listeners ready | the wasm compiles in the background: 4.8 s on the first boot, 0.2 s from the cache after that |
 | Direct Go dependencies | ≤ 10 | each one needs an ADR (INV-15) |
@@ -277,7 +277,7 @@ Versions checked on 2026-12-21.
 |---|---|---|
 | `/config` | Exactly three entries: `shelf.toml`, `state/` and `tailscale/`. The folder itself is root's | read-write mount |
 | `/config/shelf.toml` | The config and access rules | root's, mode 0644: Shelf only reads it |
-| `/config/state/` | Shelf's own files: the audit log in `audit/`, later the wasm compile cache | Shelf's (99:100), mode 0700 |
+| `/config/state/` | Shelf's own files: the audit log in `audit/`, thumbnails in `thumbs/` (E02), later the wasm compile cache | Shelf's (99:100), mode 0700 |
 | `/config/tailscale/` | Tailscale's state | `tailscaled`'s (99:100), mode 0700. Shelf runs as the same user, so only convention keeps it out (open, E01-REQ-57) |
 | `/data/{folder}` | One mount per named folder | read-only, or read-write for folders with modify access |
 
@@ -339,8 +339,8 @@ E01's three contracts are written. Each owning epic's `arch-epic` writes its con
 | Search: walk on each request, or keep an index | E01 | If search over a large folder misses 2 s. E01 walks: 1.4 s for about 111,000 entries |
 | Audit log rotation and retention | E01 | Decided: [ADR](../decision-record-audit-rotation/decision-record-audit-rotation.md) |
 | Pinned htmx version (vendored, checked) | E01 | Decided: [ADR](../decision-record-htmx-pin/decision-record-htmx-pin.md) |
-| Thumbnail cache location, size cap and eviction | E02 | E02 design |
-| Text preview size cap and encodings | E02 | E02 design |
+| Thumbnail cache location, size cap and eviction | E02 | Decided: `/config/state/thumbs`, 512 MB, oldest-made first out ([review](../review-e02-security-2026-12-29.md#thumbnail-cache)) |
+| Text preview size cap and encodings | E02 | Decided: the first 1 MB, as UTF-8, or UTF-16 when marked ([epic](../tickets/epic-view-media/epic-view-media.md#notes)). Shown in a frame: [ADR](../decision-record-text-frame/decision-record-text-frame.md) |
 | Segment route shape and how jobs are keyed | E03 | E03 design |
 | Subtitles (MKVs carry many tracks; not in the PRD) | Post-v1 | If the author asks for them |
 | Trash location and retention; upload size cap and temp naming (INV-12) | E04 | E04 design |
@@ -350,4 +350,4 @@ E01's three contracts are written. Each owning epic's `arch-epic` writes its con
 
 ## Open questions
 
-- **XSS follow-up (CWE-79).** Cross-site scripting is CWE-79, at or near the top of MITRE's CWE Top 25 for years, and stored XSS through files from the app origin was one of filebrowser's advisory classes. In v1, four layers stop it on every file response: the separate files port, `CSP: sandbox`, `nosniff`, and attachment for risky types. App pages are covered by `html/template` and the INV-06 CSP. The follow-up: E02 adds a browser test that uploads HTML and SVG files containing scripts and fails if any script runs or reaches the app port, and the security review before E02 checks the port-aware `Origin` check (INV-07) and the image and media CSP change in the [files-port CSP ADR](../decision-record-csp-files-port/decision-record-csp-files-port.md). Author with the architect; before E02.
+None. The XSS follow-up (CWE-79) was closed on 2026-12-29 by the [security review before E02](../review-e02-security-2026-12-29.md). Its browser test, which loads HTML and SVG files that hold scripts, is part of E02's first story.

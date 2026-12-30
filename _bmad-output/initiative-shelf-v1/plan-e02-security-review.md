@@ -1,6 +1,6 @@
 # Plan: security review before E02 (view media)
 
-The architecture spine asks for this review under Open questions, "XSS follow-up". This is the plan, not the review. Status: agreed by the author, 2026-12-29.
+The architecture spine asks for this review under Open questions, "XSS follow-up". This is the plan, not the review. Status: done, 2026-12-29; the verdicts are in the [review](review-e02-security-2026-12-29.md).
 
 ## When it runs
 

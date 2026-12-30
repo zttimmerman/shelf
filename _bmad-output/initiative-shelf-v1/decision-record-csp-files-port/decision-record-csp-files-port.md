@@ -14,7 +14,7 @@ sources:
 # ADR: App pages may load images and media from the files port
 
 ## Status
-Accepted by the author, 2026-12-22, on the condition that it opens no XSS path; the Consequences section records why it does not. This record amends INV-06.
+Accepted by the author, 2026-12-22, on the condition that it opens no XSS path; the Consequences section records why it does not. This record amends INV-06. The [text frame ADR](../decision-record-text-frame/decision-record-text-frame.md) later added `frame-src` for text (2026-12-29); images and media stay as decided here.
 
 ## Context
 - [AD-2](../arch-spine-shelf-v1/arch-spine-shelf-v1.md#ad-2--one-tailscale-device-with-a-separate-port-for-files) serves file bytes from a second port on the same host. A different port is a different origin, which INV-05 requires.
