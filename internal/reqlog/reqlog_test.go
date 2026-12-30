@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,14 +62,18 @@ func TestOneLinePerRequest(t *testing.T) {
 		name       string
 		h          http.HandlerFunc
 		status     int
+		bytes      int
 		level, typ string
 	}{
-		{"writes nothing", func(http.ResponseWriter, *http.Request) {}, 200, "INFO", ""},
-		{"writes a body", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("x")) }, 200, "INFO", ""},
-		{"sets a status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(418) }, 418, "INFO", ""},
-		{"sends an interim status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(103); w.WriteHeader(204) }, 204, "INFO", ""},
-		{"panics with a string", func(http.ResponseWriter, *http.Request) { panic(secret) }, 500, "ERROR", "string"},
-		{"panics with an error", func(http.ResponseWriter, *http.Request) { panic(errors.New(secret)) }, 500, "ERROR", "*errors.errorString"},
+		{"writes nothing", func(http.ResponseWriter, *http.Request) {}, 200, 0, "INFO", ""},
+		{"writes a body", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("x"))
+			_, _ = io.WriteString(w, "yz")
+		}, 200, 3, "INFO", ""},
+		{"sets a status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(418) }, 418, 0, "INFO", ""},
+		{"sends an interim status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(103); w.WriteHeader(204) }, 204, 0, "INFO", ""},
+		{"panics with a string", func(http.ResponseWriter, *http.Request) { panic(secret) }, 500, -1, "ERROR", "string"},
+		{"panics with an error", func(http.ResponseWriter, *http.Request) { panic(errors.New(secret)) }, 500, -1, "ERROR", "*errors.errorString"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -90,6 +96,13 @@ func TestOneLinePerRequest(t *testing.T) {
 			}
 			if typ, _ := l["panic_type"].(string); typ != c.typ {
 				t.Errorf("panic_type %q, want %q", typ, c.typ)
+			}
+			want := float64(c.bytes)
+			if c.bytes < 0 { // the error answer, which holds the ID
+				want = float64(rec.Body.Len())
+			}
+			if l["bytes"] != want {
+				t.Errorf("bytes %v, want %v", l["bytes"], want)
 			}
 			ts, _ := l["time"].(string)
 			if _, err := time.Parse(time.RFC3339, ts); err != nil || !strings.HasSuffix(ts, "Z") {
@@ -125,7 +138,7 @@ func TestPanicAfterResponseStarted(t *testing.T) {
 				if v := recover(); v != http.ErrAbortHandler {
 					t.Errorf("recovered %v, want ErrAbortHandler", v)
 				}
-				if l := lines(t, buf.String()); len(l) != 1 || l[0]["status"] != float64(200) || l[0]["panic_type"] != "string" || len(leaks(buf.String(), secret)) > 0 {
+				if l := lines(t, buf.String()); len(l) != 1 || l[0]["status"] != float64(200) || l[0]["bytes"] != float64(rec.Body.Len()) || l[0]["panic_type"] != "string" || len(leaks(buf.String(), secret)) > 0 {
 					t.Errorf("unexpected log: %s", &buf)
 				}
 				if strings.Contains(rec.Body.String(), "Request ID") {
@@ -136,6 +149,43 @@ func TestPanicAfterResponseStarted(t *testing.T) {
 		})
 	}
 }
+
+// TestBytesOfHead: net/http takes a handler's body for a HEAD request and sends
+// none of it, so the log says 0. A write that fails counts what it sent.
+func TestBytesOfHead(t *testing.T) {
+	var buf bytes.Buffer
+	srv := httptest.NewServer(Middleware(New(&buf), "app", nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "hello")
+	})))
+	defer srv.Close()
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		req, err := http.NewRequest(method, srv.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	srv.Close() // both lines are written by now
+	Middleware(New(&buf), "app", nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "hello")
+	})).ServeHTTP(half{httptest.NewRecorder()}, httptest.NewRequest(http.MethodGet, "/", nil))
+	var got []any
+	for _, l := range lines(t, buf.String()) {
+		got = append(got, l["bytes"])
+	}
+	if !slices.Equal(got, []any{0.0, 5.0, 2.0}) {
+		t.Errorf("bytes %v, want 0 for HEAD, 5 for GET and 2 for a write cut short", got)
+	}
+}
+
+// half is a connection that breaks in the middle of a write.
+type half struct{ http.ResponseWriter }
+
+func (h half) Write(b []byte) (int, error) { return len(b) / 2, errors.New("broken pipe") }
 
 func TestUnmatchedRouteAndClientID(t *testing.T) {
 	var buf bytes.Buffer

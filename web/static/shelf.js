@@ -20,3 +20,16 @@ if (photo) {
     photo.src = photo.src;
   }
 }
+
+// Says so when the browser cannot play the file. The player stays: it may have
+// failed in mid-film, with a part that still plays.
+const player = document.querySelector(".player");
+if (player) {
+  const say = () => {
+    document.getElementById("broken").hidden = false;
+  };
+  player.addEventListener("error", say);
+  if (player.error) { // it failed before this script ran
+    say();
+  }
+}

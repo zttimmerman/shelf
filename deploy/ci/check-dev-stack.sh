@@ -14,7 +14,8 @@
 #     E01-REQ-30);
 #   - the sample photo opens from the listing and from a search: its page leads
 #     back in the same order, and its viewing link gives the file on the files
-#     port, but not once it is altered (E02-REQ-01, E02-REQ-05, E02-REQ-11);
+#     port, and a range of it, but not once it is altered (E02-REQ-01,
+#     E02-REQ-05, E02-REQ-11, E02-REQ-25);
 #   - with --local, nothing answers on 127.0.0.1, where tailscaled forwards
 #     tailnet connections in production;
 #   - a client on another address gets "connection refused" from Shelf's app
@@ -178,7 +179,7 @@ want_search() {
 # want_photo CURL... ORIGIN: the sample photo opens from a sorted listing and
 # from a search, in the want_home session. The files port gets no cookie.
 want_photo() {
-	local origin=${*: -1} from order view body link
+	local origin=${*: -1} from order view body link got
 	local -a get=("${@:1:$#-1}")
 	for from in 'browse/photos?sort=size&dir=desc' 'search/photos?q=GRADIENT'; do
 		order=
@@ -201,6 +202,13 @@ want_photo() {
 			ok "its viewing link gives the photo"
 		else
 			fail "its viewing link does not give the photo: $(cat "$work/err")"
+		fi
+		rm -f "$work/photo"
+		got=$("${get[@]}" -r 100-299 -o "$work/photo" -w '%{http_code}' "$link" 2>"$work/err")
+		if [[ $got == 206 ]] && cmp -s "$work/photo" <(tail -c +101 "$repo/deploy/dev/sample/photos/gradient.png" | head -c 200); then
+			ok "its viewing link gives a range of the photo: 206"
+		else
+			fail "its viewing link does not give bytes 100 to 299 of the photo: ${got:-nothing}: $(cat "$work/err")"
 		fi
 		want_status "an altered viewing link" 404 "${get[@]}" "${link/\/f\/A//f/B}"
 	done

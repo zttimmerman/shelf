@@ -19,8 +19,11 @@ import (
 	"time"
 
 	"github.com/zttimmerman/shelf/internal/config"
+	"github.com/zttimmerman/shelf/internal/content"
 	"github.com/zttimmerman/shelf/internal/fsroot"
 	"github.com/zttimmerman/shelf/internal/reqlog"
+	"github.com/zttimmerman/shelf/internal/session"
+	"github.com/zttimmerman/shelf/internal/viewlink"
 )
 
 // sample is the AD-3 config plus the required keys. %s is the folder's
@@ -710,19 +713,99 @@ func TestLinksStayOutOfLogs(t *testing.T) {
 // TestServerLimits writes the limits out, so that loosening one takes a change
 // here too (threat D2).
 func TestServerLimits(t *testing.T) {
-	s := newServer(reqlog.New(io.Discard), "app", nil, http.NotFoundHandler())
-	for name, c := range map[string]struct{ got, want time.Duration }{
-		"read header": {s.ReadHeaderTimeout, 5 * time.Second},
-		"read":        {s.ReadTimeout, 30 * time.Second},
-		"write":       {s.WriteTimeout, 60 * time.Second},
-		"idle":        {s.IdleTimeout, 120 * time.Second},
+	files, err := newFilesServer(content.Options{Log: reqlog.New(io.Discard)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for listener, s := range map[string]*http.Server{
+		"app":   newServer(reqlog.New(io.Discard), "app", nil, http.NotFoundHandler()),
+		"files": files,
 	} {
-		if c.got != c.want {
-			t.Errorf("%s timeout %s, want %s", name, c.got, c.want)
+		for name, c := range map[string]struct{ got, want time.Duration }{
+			"read header": {s.ReadHeaderTimeout, 5 * time.Second},
+			"read":        {s.ReadTimeout, 30 * time.Second},
+			"write":       {s.WriteTimeout, 60 * time.Second},
+			"idle":        {s.IdleTimeout, 120 * time.Second},
+		} {
+			if c.got != c.want {
+				t.Errorf("%s: %s timeout %s, want %s", listener, name, c.got, c.want)
+			}
+		}
+		if s.MaxHeaderBytes != 32*1024 {
+			t.Errorf("%s: header limit %d bytes, want 32 KiB", listener, s.MaxHeaderBytes)
 		}
 	}
-	if s.MaxHeaderBytes != 32*1024 {
-		t.Errorf("header limit %d bytes, want 32 KiB", s.MaxHeaderBytes)
+}
+
+// zeros is a folder whose every file is this many zero bytes. Lint bans package
+// os's calls in this package, so a test cannot write a large file.
+type zeros int64
+
+func (z zeros) Open(string, string) (*fsroot.Contents, error) {
+	return &fsroot.Contents{ReadSeekCloser: unclosed{io.NewSectionReader(zeroAt{}, 0, int64(z))}, Size: int64(z)}, nil
+}
+
+type zeroAt struct{}
+
+func (zeroAt) ReadAt(b []byte, _ int64) (int, error) { clear(b); return len(b), nil }
+
+type unclosed struct{ io.ReadSeeker }
+
+func (unclosed) Close() error { return nil }
+
+// TestSlowClient: a client that takes a file slowly but steadily gets all of it
+// from the real files server, though that takes many times the write limit
+// (E02-REQ-26, threat D2). Without the small send buffer, one write would wait
+// for longer than the limit, and the server would cut the client off.
+func TestSlowClient(t *testing.T) {
+	const (
+		size  = 6 << 20
+		limit = 600 * time.Millisecond
+		rate  = 1 << 20 // bytes a second
+	)
+	sessions := session.NewStore(time.Now)
+	links := viewlink.New(sessions)
+	s, err := newFilesServer(content.Options{Links: links, Files: zeros(size), Log: reqlog.New(io.Discard), WriteLimit: limit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The response runs well past both of these too.
+	s.ReadTimeout, s.WriteTimeout = limit, limit
+	ln, err := listen(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = s.Serve(ln) }()
+	defer func() { _ = s.Close() }()
+	link, err := links.Mint(sessions.Create("alice"), "media", "a.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(time.Minute))
+	if _, err := io.WriteString(c, "GET /f/"+link+" HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReaderSize(c, 16), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin, got := time.Now(), int64(0)
+	for tick := 10 * time.Millisecond; got < size; time.Sleep(tick) {
+		// What is due by now, so that a late tick changes nothing.
+		due := min(int64(time.Since(begin).Seconds()*rate)+1, size)
+		n, err := io.CopyN(io.Discard, resp.Body, due-got)
+		if got += n; err != nil {
+			t.Fatalf("cut off after %d of %d bytes and %s: %v", got, int64(size), time.Since(begin), err)
+		}
+	}
+	if d := time.Since(begin); d < 5*limit {
+		t.Errorf("all of it arrived in %s, so this checks nothing", d)
 	}
 }
 
@@ -783,6 +866,9 @@ func TestErrorPage(t *testing.T) {
 	}
 	if len(ids) != 1 {
 		t.Fatalf("%d request lines, want 1: %s", len(ids), r.log)
+	}
+	if !strings.Contains(r.log.String(), fmt.Sprintf(`"status":404,"bytes":%d,`, len(body))) {
+		t.Errorf("the log lacks the page's %d bytes: %s", len(body), r.log)
 	}
 	if code != 404 || h.Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(body, "<html") || !strings.Contains(body, ids[0]) {
 		t.Errorf("want the 404 page with request ID %s: %d %v %s", ids[0], code, h, body)
@@ -856,7 +942,7 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	for _, l := range logLines(t, r.log.String()) {
 		if l["msg"] == "request" {
 			requests++
-			if l["request_id"] == "" || l["route"] == nil || l["status"] == nil || l["duration_ms"] == nil {
+			if l["request_id"] == "" || l["route"] == nil || l["status"] == nil || l["duration_ms"] == nil || l["bytes"] == nil {
 				t.Errorf("incomplete request line: %v", l)
 			}
 		}

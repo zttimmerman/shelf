@@ -41,7 +41,7 @@ Then the files listener checks the path with `fsroot.ValidPath`, and `fsroot` op
 
 ## Lifetime
 
-A link works while the session that minted it is active. That session ends after 1 hour without activity, 12 hours after it began, when a request with its cookie comes from another login, or when Shelf restarts. Each accepted files request counts as activity, so a page that keeps loading files keeps its session. When a link has ended, reloading the page makes a new one.
+A link works while the session that minted it is active. That session ends after 1 hour without activity, 12 hours after it began, when a request with its cookie comes from another login, or when Shelf restarts. Each accepted files request counts as activity, and so does each piece of a file that is sent (`Links.Activity`), so a page that keeps loading files, or plays a long one, keeps its session. A response stops within a minute of the session's end. When a link has ended, reloading the page makes a new one.
 
 The access rules are read only at the start, and a restart ends every link, so no link outlives the rule that allowed it.
 

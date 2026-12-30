@@ -136,14 +136,17 @@ func (f *fakeLister) Open(folder, path string) (*fsroot.Contents, error) {
 		return nil, fsroot.ErrNotFound
 	}
 	f.open++
-	return &fsroot.Contents{ReadCloser: closer{f}}, nil
+	return &fsroot.Contents{ReadSeekCloser: closer{f}}, nil
 }
 
 // closer is the contents of a file that no page may read.
 type closer struct{ f *fakeLister }
 
 func (closer) Read([]byte) (int, error) { panic("the app listener reads a file's contents") }
-func (c closer) Close() error           { c.f.open--; return nil }
+func (closer) Seek(int64, int) (int64, error) {
+	panic("the app listener seeks in a file")
+}
+func (c closer) Close() error { c.f.open--; return nil }
 
 func (f *fakeLister) List(ctx context.Context, folder, path string, limit int) (fsroot.Listing, error) {
 	f.limit = limit

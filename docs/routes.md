@@ -114,11 +114,14 @@ Double-encoded forms (`%252e%252e`) and Unicode look-alikes of `..` are ordinary
 What it shows depends on the file's type, which comes from the file name's extension and nothing else (`internal/media`, from the [table of file types](../_bmad-output/initiative-shelf-v1/tickets/epic-view-media/file-types.md)):
 
 - **Images and SVG:** the picture, scaled to fit the page, from a new [viewing link](viewing-links.md). If the browser cannot show it, the page says so, and that loading the page again may help: the link may have ended.
-- **Everything else:** "Shelf cannot show this type", and no link. Video, audio and text come with later stories.
+- **Video and audio:** the browser's own player with its controls, from a new viewing link. If the browser cannot play the file, or fails in the middle of it, the page says so, and that loading the page again may help. The player stays. A browser that plays a file's sound but not its picture reports no error, so then the page says nothing.
+- **Everything else:** "Shelf cannot show this type", and no link. Text comes with a later story.
+
+The page loads no script but `/static/shelf.js`: it is the one page without htmx.
 
 ## The files listener
 
-`GET /f/{link}` sends the file that a [viewing link](viewing-links.md) names. The link is the only proof of access: the listener reads no cookie and no login. It removes identity and forwarding headers from a peer that is not in `trusted_proxies`, as the app listener does (INV-10).
+`GET /f/{link}` sends the file that a [viewing link](viewing-links.md) names, or a range of it. The link is the only proof of access: the listener reads no cookie and no login. It removes identity and forwarding headers from a peer that is not in `trusted_proxies`, as the app listener does (INV-10).
 
 **Headers (INV-05).** Every response of the files handler has these, errors and panics included:
 
@@ -131,11 +134,27 @@ What it shows depends on the file's type, which comes from the file name's exten
 | `Cross-Origin-Resource-Policy` | `same-site` |
 | `Content-Type`, `Content-Disposition` | a file's: from the table of file types, never from its contents. An error's: plain text, `inline` |
 
-An attachment also gives the file's name, quoted or encoded so that it cannot add or end a header.
+A file also has `Accept-Ranges: bytes`, and a range has `Content-Range`. An attachment also gives the file's name, quoted or encoded so that it cannot add or end a header.
 
-**Answers.** A file is sent with 200, from its start; there are no ranges yet. A response may take 60 seconds, the write limit of both listeners: Shelf then cuts it off, so a large file on a slow connection does not arrive whole. Story 2 of the view-media epic changes both. Everything else is one 404, byte for byte the same: a bad link, a path that is no longer a regular file, an address with no route, any method but GET and HEAD, and a file the server cannot read. Only a panic gets 500, with the request ID.
+**Answers.** A file is sent with 200, or a range of it with 206. A range outside the file gets 416, with the file's size in `Content-Range`. Everything else is one 404, byte for byte the same: a bad link, a path that is no longer a regular file, an address with no route, any method but GET and HEAD, and a file the server cannot read. Only a panic gets 500, with the request ID.
 
-**In the log.** `linked file could not be read` (ERROR) gives the cause under the request ID, never the link or the path. If reading fails after the file has begun, Shelf closes the connection, so that the browser cannot take the file for complete.
+**Ranges.** A GET may ask for one range of bytes: `first-last`, `first-` or `-suffix`. The end may lie past the file's. Shelf ignores a `Range` header that is malformed, has another unit or asks for several ranges, and any on a HEAD request, and sends the whole file. It sends no `ETag` and no `Last-Modified`, so an `If-Range` can never match, and also gets the whole file. An empty file has no byte to give, so every good range of it gets 416.
+
+**Long responses (threat D2, INV-08).** A file's response may take as long as the client keeps taking data fast enough. Before each piece of up to 64 KB, Shelf does two things:
+
+- It counts activity in the link's session, so a film that plays keeps its session. If the session has ended, the response stops. The 12-hour limit holds while a file plays.
+- It gives the client 60 seconds to take the piece. A client that does not loses the connection. That is one that is stuck, or slower than roughly 1 to 3 KB/s, far below any media. A paused player asks again from where it stopped. If it was paused for over an hour with nothing sent, its session has ended, and the page must be loaded again.
+
+A write waits for 60 seconds at most, so a response stops within a minute of its session's end. A response that stops early closes the connection, so that the browser cannot take it for complete. Every other response of both listeners has 60 seconds in all.
+
+The kernel's send buffer of a files connection is held at 128 KB. A write that waits goes on only when about a third of the buffer is free again, and Linux would let it grow to megabytes: a client that takes a song at 40 KB/s would then look stuck. Nothing limits how many files one account streams at once.
+
+**In the log.** `bytes` on the `request` line is how much of the body was handed to the connection; a client that left early may have received a little less. It is on every request line of both listeners, and 0 for HEAD. These lines have the same request ID, and never the link or the path:
+
+- `file response stopped: the session ended` (INFO): Shelf stopped sending because the link's session is over.
+- `file response stopped: the client was too slow` (INFO): the client did not take a piece within the 60 seconds. A client that went away gets no line.
+
+`linked file could not be read` (ERROR) gives the cause under the request ID, never the link or the path. If reading fails after the file has begun, Shelf closes the connection, so that the browser cannot take the file for complete.
 
 ## Routes
 

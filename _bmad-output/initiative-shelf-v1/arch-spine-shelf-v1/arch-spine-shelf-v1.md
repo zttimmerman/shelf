@@ -4,7 +4,7 @@ template: arch-spine
 version: 1.3.0
 status: final
 created: "2026-12-21"
-updated: "2026-12-29"
+updated: "2026-12-30"
 sources:
   - ../brief.md
   - ../prd-shelf-v1/prd-shelf-v1.md
@@ -98,7 +98,7 @@ flowchart TD
 | `authz` | Groups, rules, the route registry and the per-file check | INV-03, AD-3 |
 | `fsroot` | The only filesystem access: named roots on `os.Root`, path validation, Landlock | INV-01, INV-04, INV-12 |
 | `web` | App routes, `html/template` pages, CSRF and `Origin` checks, static assets | INV-06, INV-07 |
-| `content` | Files-port routes; serves bytes with the content headers; takes access only from a viewing link, never from a cookie or a login; runs the `identity` filter, so that only a trusted proxy names the source address | INV-05, INV-10, AD-2 |
+| `content` | Files-port routes; serves bytes, whole or a range, with the content headers, for as long as the client takes them and the session is active; takes access only from a viewing link, never from a cookie or a login; runs the `identity` filter, so that only a trusted proxy names the source address | INV-05, INV-10, AD-2 |
 | `viewlink` | Minting and verifying viewing links | INV-03, viewing links ADR |
 | `media` | The table of file types; image thumbnails ([ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)), the wazero runtime, ffmpeg jobs, Cues parsing, playlists, HEIC decoding | AD-1, AD-4, INV-02 |
 | `audit` | Writing audit entries | INV-13 |

@@ -4,7 +4,7 @@ template: security-review
 version: 1.6.0
 status: draft
 created: "2026-12-05"
-updated: "2026-12-29"
+updated: "2026-12-30"
 methods: [STRIDE]
 ---
 
@@ -176,7 +176,7 @@ Status: E01's rows are [checked](#checked-in-e01); every other row is **unverifi
 
 ## Checked in E01
 
-The rows that E01 owns, as of 2026-12-29. Test names are Go tests; scripts are in `deploy/ci/`.
+The rows that E01 owns, as of 2026-12-30, with the tests that E02 has added to them so far. Test names are Go tests; scripts are in `deploy/ci/`.
 
 | Row | What runs on every build | Limits |
 |---|---|---|
@@ -193,7 +193,7 @@ The rows that E01 owns, as of 2026-12-29. Test names are Go tests; scripts are i
 | I3 | `TestMarkupIsEscaped`, `TestSearchQueryIsText`, `TestHeadersOnEveryResponse`, `TestBadPages` | — |
 | I4 | `TestLogsHoldNoSecrets`, `TestNoSecretsAfterSignIn`, `TestProblemsNeverQuoteTheFile` | — |
 | I5 | `TestHomeListsPermittedFolders`, `TestHiddenFolderLooksMissing` | — |
-| D2 | `TestServerLimits`, `TestSlowHeaders`, `TestLargeHeaders`, `TestListLimit`, `TestSearchLimit` | No cap on sessions per account, or on searches at once (needed before a wider release) |
+| D2 | `TestServerLimits`, `TestSlowHeaders`, `TestLargeHeaders`, `TestListLimit`, `TestSearchLimit`. Streams: `TestStuckClient`, `TestSlowClient`, `TestSessionEndsMidResponse` | No cap on sessions per account, on searches at once, or on streams at once (needed before a wider release) |
 | E1 | `depguard` and `forbidigo`, each proved by a fixture | — |
 | E2 | `check-landlock.sh`; the user, capability and config-owner checks in `check-image.sh` | Unraid 7 has no Landlock, so there `os.Root` is the only boundary |
 | E3 | `TestGrants`, `TestRefusedIdentities` | — |

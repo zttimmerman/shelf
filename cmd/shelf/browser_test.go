@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"image/color"
@@ -53,6 +54,9 @@ func TestBrowser(t *testing.T) {
 
 	t.Run("photo from a listing", func(t *testing.T) { testPhoto(t, s, b) })
 	t.Run("broken photo", func(t *testing.T) { testBroken(t, s, b) })
+	t.Run("broken video and audio", func(t *testing.T) { testUnplayable(t, s, b) })
+	t.Run("video plays", func(t *testing.T) { testPlay(t, s, b) })
+	t.Run("audio seeks", func(t *testing.T) { testSeek(t, s, b) })
 	t.Run("svg styles", func(t *testing.T) { testStyles(t, s, b) })
 	t.Run("scripts", func(t *testing.T) { testScripts(t, s, b) })
 	t.Run("form", func(t *testing.T) { testForm(t, s, b) })
@@ -65,6 +69,7 @@ type site struct {
 	links             *viewlink.Links
 	alice             session.Session // for links that no page would mint
 	handler           http.Handler    // the files listener's
+	log               syncBuffer
 
 	mu         sync.Mutex
 	requests   []string            // "app POST /path Origin=x", oldest first
@@ -137,7 +142,7 @@ func newSite(t *testing.T) *site {
 	sessions := session.NewStore(time.Now)
 	s.links = viewlink.New(sessions)
 	s.alice = sessions.Create("alice@example.com")
-	shelf, err := newServers(cfg, roots, func(audit.Entry) error { return nil }, sessions, s.links, reqlog.New(io.Discard))
+	shelf, err := newServers(cfg, withSong{roots}, func(audit.Entry) error { return nil }, sessions, s.links, reqlog.New(&s.log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +154,44 @@ func newSite(t *testing.T) *site {
 		t.Cleanup(srv.CloseClientConnections)
 	}
 	return s
+}
+
+// withSong adds song.wav to the top of the folder: silence, much larger than
+// what a player keeps in memory. It is made here, and not kept in the repo.
+type withSong struct{ *fsroot.Roots }
+
+const (
+	songSeconds = 20 * 60
+	songRate    = 44100 * 4 // bytes a second: two channels of 16 bits
+	songSize    = songSeconds*songRate + 44
+)
+
+func (w withSong) Open(folder, path string) (*fsroot.Contents, error) {
+	if path != "song.wav" {
+		return w.Roots.Open(folder, path)
+	}
+	h := binary.LittleEndian.AppendUint32([]byte("RIFF"), songSize-8)
+	h = append(h, "WAVEfmt "...)
+	h = binary.LittleEndian.AppendUint32(h, 16)
+	h = binary.LittleEndian.AppendUint16(h, 1) // PCM
+	h = binary.LittleEndian.AppendUint16(h, 2)
+	h = binary.LittleEndian.AppendUint32(h, songRate/4)
+	h = binary.LittleEndian.AppendUint32(h, songRate)
+	h = binary.LittleEndian.AppendUint16(h, 4)
+	h = binary.LittleEndian.AppendUint16(h, 16)
+	h = binary.LittleEndian.AppendUint32(append(h, "data"...), songSize-44)
+	return &fsroot.Contents{ReadSeekCloser: unclosed{io.NewSectionReader(song(h), 0, songSize)}, Size: songSize}, nil
+}
+
+// song is a header with silence after it.
+type song []byte
+
+func (s song) ReadAt(b []byte, at int64) (int, error) {
+	clear(b)
+	if at < int64(len(s)) {
+		copy(b, s[at:])
+	}
+	return len(b), nil
 }
 
 // link is the address of a file on the files port.
@@ -385,6 +428,100 @@ func testBroken(t *testing.T, s *site, b *browser) {
 		eventually(t, fmt.Sprintf("the page says the photo is broken (slow script %v)", slow), func() bool { p := b.photo(t); return p.Says && p.Drawn == 0 })
 	}
 	s.setSlowScript(false)
+}
+
+// playerState is what the detailed view of a video or audio file shows.
+type playerState struct {
+	Src              string
+	Controls, Inline bool
+	Says             bool // that the browser cannot play it
+	Failed           bool
+	Ready            int
+	Time, Duration   float64
+	Drawn, Window    float64
+	Scripts          []string
+}
+
+func (b *browser) player(t *testing.T) (p playerState) {
+	t.Helper()
+	var text string
+	b.run(t, &text, `
+		const e = document.querySelector(".player"), says = document.getElementById("broken");
+		return JSON.stringify({Src: e.src, Controls: e.controls, Inline: e.hasAttribute("playsinline"),
+			Says: says.getClientRects().length > 0, Failed: e.error !== null, Ready: e.readyState,
+			Time: e.currentTime, Duration: isFinite(e.duration) ? e.duration : 0,
+			Drawn: e.getBoundingClientRect().width, Window: document.documentElement.clientWidth,
+			Scripts: Array.from(document.scripts, s => s.src)});`)
+	if err := json.Unmarshal([]byte(text), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// testUnplayable opens text files called .mp4 and .mp3 (E02-REQ-07).
+func testUnplayable(t *testing.T, s *site, b *browser) {
+	defer s.setSlowScript(false)
+	for _, name := range []string{"broken.mp4", "broken.mp3"} {
+		for _, slow := range []bool{false, true} { // then the file fails before the script runs
+			s.setSlowScript(slow)
+			b.open(t, s.app+"/view/media/"+name)
+			eventually(t, fmt.Sprintf("the page says that %s is broken (slow script %v)", name, slow), func() bool { p := b.player(t); return p.Says && p.Failed && p.Drawn > 0 })
+		}
+	}
+}
+
+// testPlay plays a small video on its page, with no message (E02-REQ-24).
+func testPlay(t *testing.T, s *site, b *browser) {
+	b.open(t, s.app+"/view/media/clip.webm")
+	b.run(t, nil, `const e = document.querySelector("video.player"); e.muted = true; e.play();`)
+	var p playerState
+	eventually(t, "the video plays", func() bool { p = b.player(t); return p.Time > 0.3 })
+	if !strings.HasPrefix(p.Src, s.files+"/f/") || !p.Controls || !p.Inline || p.Says || p.Failed || p.Drawn > p.Window {
+		t.Errorf("the player: %+v", p)
+	}
+	if !slices.Equal(p.Scripts, []string{s.app + "/static/shelf.js"}) {
+		t.Errorf("the page loads the scripts %q", p.Scripts)
+	}
+}
+
+// testSeek seeks near the end of a large file, for which Shelf sends far less
+// than the whole of it (E02-REQ-25).
+func testSeek(t *testing.T, s *site, b *browser) {
+	b.open(t, s.app+"/")
+	s.forget()
+	before := len(s.log.String())
+	b.open(t, s.app+"/view/media/song.wav")
+	eventually(t, "the song's length is known", func() bool { return b.player(t).Duration == songSeconds })
+	const to = songSeconds - 5
+	b.run(t, nil, `document.querySelector("audio.player").currentTime = arguments[0];`, to)
+	var p playerState
+	eventually(t, "the song is at its end", func() bool { p = b.player(t); return p.Time == to && p.Ready >= 2 })
+	if p.Says || p.Failed || !p.Controls {
+		t.Errorf("the player: %+v", p)
+	}
+
+	b.open(t, s.app+"/") // ends what is still being sent
+	var sent, partial int
+	eventually(t, "every request for the song is in the log", func() bool {
+		sent, partial = 0, 0
+		requests := 0
+		for _, l := range logLines(t, s.log.String()[before:]) {
+			if l["listener"] != "files" {
+				continue
+			}
+			requests++
+			n, _ := l["bytes"].(float64)
+			sent += int(n)
+			if l["status"] == float64(http.StatusPartialContent) {
+				partial++
+			}
+		}
+		return requests == len(s.seen("files GET /f/"))
+	})
+	t.Logf("%d of the song's %d bytes sent, in %d ranges", sent, songSize, partial)
+	if sent == 0 || sent >= songSize || partial == 0 {
+		t.Errorf("%d of %d bytes sent, in %d ranges; want fewer than all", sent, songSize, partial)
+	}
 }
 
 // testStyles records whether an SVG keeps its own styles under the files port's

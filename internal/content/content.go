@@ -8,14 +8,17 @@ package content
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
 	"net/netip"
+	"os"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zttimmerman/shelf/internal/authz"
 	"github.com/zttimmerman/shelf/internal/fsroot"
@@ -36,6 +39,10 @@ type Options struct {
 	Links   *viewlink.Links
 	Files   Opener
 	Log     *slog.Logger
+
+	// WriteLimit is how long the client may take over one write of a file, of up
+	// to 64 KB. A response may take as long as it needs (threat D2).
+	WriteLimit time.Duration
 }
 
 type listener struct{ Options }
@@ -107,7 +114,7 @@ func (l listener) authorize(_ authz.Access, next http.Handler) http.Handler {
 	})
 }
 
-// file sends the link's own file.
+// file sends the link's own file, or the range of it that the client asks for.
 func (l listener) file(w http.ResponseWriter, r *http.Request) {
 	target, _ := r.Context().Value(targetKey{}).(viewlink.Target)
 	f, err := l.Files.Open(target.Folder, target.Path)
@@ -120,12 +127,34 @@ func (l listener) file(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = f.Close() }() // it was only read
 
+	part, partial := span{0, f.Size}, false
+	// Only GET has ranges. Shelf sends no validator, so an If-Range never matches
+	// and asks for the whole file.
+	if r.Method == http.MethodGet && len(r.Header.Values("If-Range")) == 0 {
+		if s, ok := parseRange(r.Header.Values("Range"), f.Size); ok {
+			part, partial = s, true
+		}
+	}
+	if partial && part.length == 0 {
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", f.Size))
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		_, _ = io.WriteString(w, http.StatusText(http.StatusRequestedRangeNotSatisfiable)+"\n") // a write error means the client went away
+		return
+	}
+
 	// The first read comes before the headers, so that a file that cannot be
-	// read still gets the 404.
+	// read there still gets the 404.
 	buf := make([]byte, 64<<10)
-	n, err := 0, error(nil)
-	if f.Size > 0 {
-		if n, err = read(f, buf); err != nil {
+	n := 0
+	if part.length > 0 {
+		if part.start > 0 {
+			_, err = f.Seek(part.start, io.SeekStart)
+		}
+		if err == nil {
+			n, err = read(f, buf[:min(int64(len(buf)), part.length)])
+		}
+		if err != nil {
 			l.fault(r, err)
 			notFound(w, r)
 			return
@@ -135,20 +164,40 @@ func (l listener) file(w http.ResponseWriter, r *http.Request) {
 	t := media.TypeOf(target.Path)
 	w.Header().Set("Content-Type", t.MediaType)
 	w.Header().Set("Content-Disposition", disposition(t, path.Base(target.Path)))
-	w.Header().Set("Content-Length", strconv.FormatInt(f.Size, 10))
-	w.WriteHeader(http.StatusOK)
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Content-Length", strconv.FormatInt(part.length, 10))
+	status := http.StatusOK
+	if partial {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", part.start, part.start+part.length-1, f.Size))
+		status = http.StatusPartialContent
+	}
+	w.WriteHeader(status)
 	if r.Method == http.MethodHead {
 		return
 	}
-	for left := f.Size; left > 0; {
-		chunk := buf[:min(int64(n), left)]
-		if _, err := w.Write(chunk); err != nil {
-			return // the client went away, or took too long
-		}
-		if left -= int64(len(chunk)); left == 0 {
+	conn := http.NewResponseController(w)
+	for left := part.length; left > 0; {
+		// A write must finish within WriteLimit, so this counts activity, and
+		// stops for a session that has ended, at least that often (INV-08). It
+		// also cuts off a client slower than roughly 1 to 3 KB/s.
+		// Where a return leaves the response short, net/http closes the
+		// connection, so that the client cannot take it for complete.
+		if !l.Links.Activity(target) {
+			l.stopped(r, "the session ended")
 			return
 		}
-		if n, err = read(f, buf); err != nil {
+		// If it cannot be set, the last limit stays.
+		_ = conn.SetWriteDeadline(time.Now().Add(l.WriteLimit))
+		if _, err := w.Write(buf[:n]); err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				l.stopped(r, "the client was too slow")
+			}
+			return // or the client went away
+		}
+		if left -= int64(n); left == 0 {
+			return
+		}
+		if n, err = read(f, buf[:min(int64(len(buf)), left)]); err != nil {
 			l.fault(r, err)
 			// Close the connection, so that the client cannot take the file for
 			// complete.
@@ -175,6 +224,11 @@ func disposition(t media.Type, name string) string {
 		return t.Disposition
 	}
 	return mime.FormatMediaType(media.Attachment, map[string]string{"filename": name})
+}
+
+// stopped logs why Shelf stopped a response that had begun.
+func (l listener) stopped(r *http.Request, why string) {
+	l.Log.Info("file response stopped: "+why, "request_id", reqlog.ID(r.Context()))
 }
 
 // fault logs why the server cannot read a file, without its path. The client

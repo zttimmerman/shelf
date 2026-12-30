@@ -1,9 +1,16 @@
 {{define "title"}}{{.Name}} – Shelf{{end}}
+{{- /* The detailed view needs no htmx (E02-REQ-24). A template with nothing in it would not replace the base's. */ -}}
+{{define "htmx"}}{{""}}{{end}}
 {{define "content"}}<main class="view">
 <p><a href="/">Home</a></p>
 <h1>{{.Name}}</h1>
 <p>In <a class="up" href="{{.DirPath}}">{{.Dir}}</a></p>
 {{if .Picture}}<p class="notice" id="broken" role="alert" hidden>Your browser cannot show this photo. Loading the page again may help.</p>
 <img class="photo" src="{{.Picture}}" alt="{{.Name}}">
+{{else if .Video}}{{template "unplayable"}}
+<video class="player" src="{{.Video}}" aria-label="{{.Name}}" controls playsinline preload="metadata"></video>
+{{else if .Audio}}{{template "unplayable"}}
+<audio class="player" src="{{.Audio}}" aria-label="{{.Name}}" controls preload="metadata"></audio>
 {{else}}<p class="notice">Shelf cannot show this type.</p>
 {{end}}</main>{{end}}
+{{define "unplayable"}}<p class="notice" id="broken" role="alert" hidden>Your browser cannot play this file. Loading the page again may help.</p>{{end}}

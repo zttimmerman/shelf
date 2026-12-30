@@ -2,6 +2,7 @@ package content
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -60,12 +61,24 @@ func (e *env) Open(folder, path string) (*fsroot.Contents, error) {
 // contents is an open file, which counts as one until it is closed.
 func (e *env) contents(r io.Reader, size int) *fsroot.Contents {
 	e.opened++
-	return &fsroot.Contents{ReadCloser: counted{r, e}, Size: int64(size)}
+	return &fsroot.Contents{ReadSeekCloser: counted{r, e}, Size: int64(size)}
 }
 
 type counted struct {
 	io.Reader
 	e *env
+}
+
+// Seek reads up to the offset, from the start of the file.
+func (c counted) Seek(offset int64, whence int) (int64, error) {
+	if whence != io.SeekStart {
+		return 0, errors.New("seek: not from the start")
+	}
+	n, err := io.CopyN(io.Discard, c.Reader, offset)
+	if errors.Is(err, io.EOF) {
+		err = nil // a file can be sought past its end
+	}
+	return n, err
 }
 
 func (c counted) Close() error { c.e.closed++; return nil }
@@ -95,12 +108,21 @@ func (e *env) wantNoLink(t *testing.T, what, link string) {
 
 func newEnv(t *testing.T, routes ...authz.Route) *env {
 	t.Helper()
+	return newEnvWith(t, nil, routes...)
+}
+
+// newEnvWith is newEnv with options that set changes.
+func newEnvWith(t *testing.T, set func(*Options), routes ...authz.Route) *env {
+	t.Helper()
 	e := &env{clock: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC), files: map[string]string{"media/a.jpg": "a photo"}}
 	e.store = session.NewStore(func() time.Time { return e.clock })
 	e.links = viewlink.New(e.store)
 	e.s = e.store.Create("alice")
 	log := reqlog.New(&e.log)
-	o := Options{Trusted: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, Links: e.links, Files: e, Log: log}
+	o := Options{Trusted: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, Links: e.links, Files: e, Log: log, WriteLimit: time.Minute}
+	if set != nil {
+		set(&o)
+	}
 	g := Routes(o)
 	for _, r := range routes {
 		g.Add(r)
@@ -134,8 +156,9 @@ func (e *env) do(method, target string, header http.Header) *httptest.ResponseRe
 func (e *env) get(link string) *httptest.ResponseRecorder { return e.do("GET", "/f/"+link, nil) }
 
 // wantHeaders checks that the response has exactly the review's headers and the
-// ones given; length is empty if there is none (E02-REQ-19).
-func wantHeaders(t *testing.T, what string, rec *httptest.ResponseRecorder, contentType, disposition, length string) {
+// ones given; length is empty if there is none (E02-REQ-19). more are the names
+// and values of others.
+func wantHeaders(t *testing.T, what string, rec *httptest.ResponseRecorder, contentType, disposition, length string, more ...string) {
 	t.Helper()
 	want := http.Header{
 		"Content-Security-Policy":      {"sandbox; default-src 'none'"},
@@ -148,6 +171,10 @@ func wantHeaders(t *testing.T, what string, rec *httptest.ResponseRecorder, cont
 	}
 	if length != "" {
 		want.Set("Content-Length", length)
+	}
+	for len(more) > 1 {
+		want.Set(more[0], more[1])
+		more = more[2:]
 	}
 	if got := rec.Header(); !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("%s: headers\n%q, want\n%q", what, got, want)
@@ -196,7 +223,10 @@ func TestEveryRoute(t *testing.T) {
 			if rec.Code != 200 || rec.Body.String() != want {
 				t.Errorf("%s %s: %d %q", method, key, rec.Code, rec.Body)
 			}
-			wantHeaders(t, method+" "+key, rec, "image/jpeg", "inline", "7")
+			wantHeaders(t, method+" "+key, rec, "image/jpeg", "inline", "7", "Accept-Ranges", "bytes")
+			if got := e.lastBytes(t); got != len(want) {
+				t.Errorf("%s %s: %d bytes in the log, want %d", method, key, got, len(want))
+			}
 			e.wantClosed(t, method+" "+key)
 		}
 		for _, method := range []string{"POST", "PUT", "DELETE", "PATCH", "OPTIONS", "BREW"} {
@@ -373,7 +403,7 @@ func TestTypesAndNames(t *testing.T) {
 		e.files["media/sub/"+name] = "<!DOCTYPE html><script>alert(1)</script>"
 		rec := e.get(e.link(t, "media", "sub/"+name))
 		got := rec.Header().Get("Content-Disposition")
-		wantHeaders(t, name, rec, want.contentType, got, "40")
+		wantHeaders(t, name, rec, want.contentType, got, "40", "Accept-Ranges", "bytes")
 		kind, params, err := mime.ParseMediaType(got)
 		if err != nil || rec.Code != 200 || kind != want.disposition {
 			t.Errorf("%q: %d, disposition %q, %v", name, rec.Code, got, err)
@@ -387,6 +417,20 @@ func TestTypesAndNames(t *testing.T) {
 			}
 		}
 	}
+}
+
+// lastBytes is the byte count on the last request line.
+func (e *env) lastBytes(t *testing.T) int {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(e.log.String()), "\n")
+	var l struct {
+		Msg   string
+		Bytes *int
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &l); err != nil || l.Msg != "request" || l.Bytes == nil {
+		t.Fatalf("the last line is no request with a byte count: %s", lines[len(lines)-1])
+	}
+	return *l.Bytes
 }
 
 // faults returns the log without the request lines.

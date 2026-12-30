@@ -10,7 +10,7 @@ import (
 
 // Contents are an open regular file inside a folder. Their errors hold no path.
 type Contents struct {
-	io.ReadCloser
+	io.ReadSeekCloser
 	Size int64 // when it was opened
 }
 
@@ -48,7 +48,7 @@ func (r *Roots) Open(name, p string) (*Contents, error) {
 		_ = f.Close() // nothing was read
 		return nil, ErrNotFound
 	}
-	return &Contents{ReadCloser: pathless{f}, Size: info.Size()}, nil
+	return &Contents{ReadSeekCloser: pathless{f}, Size: info.Size()}, nil
 }
 
 // openError is listError for a path that may change meanwhile: ENXIO is a socket
@@ -66,6 +66,11 @@ type pathless struct{ f *os.File }
 
 func (p pathless) Read(b []byte) (int, error) {
 	n, err := p.f.Read(b)
+	return n, withoutPath(err)
+}
+
+func (p pathless) Seek(offset int64, whence int) (int64, error) {
+	n, err := p.f.Seek(offset, whence)
 	return n, withoutPath(err)
 }
 

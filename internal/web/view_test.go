@@ -11,22 +11,21 @@ import (
 	"testing"
 
 	"github.com/zttimmerman/shelf/internal/fsroot"
-	"github.com/zttimmerman/shelf/internal/viewlink"
 	"github.com/zttimmerman/shelf/web/pagecheck"
 )
 
 const filesOrigin = "https://shelf.example.ts.net:8443"
 
-var pictureRe = regexp.MustCompile(`<img class="photo" src="` + regexp.QuoteMeta(filesOrigin) + `/f/([A-Za-z0-9_-]+)" alt="([^"]*)">`)
+var shownRe = regexp.MustCompile(`(?:<img class="photo"|<(?:video|audio) class="player") src="` + regexp.QuoteMeta(filesOrigin) + `/f/([A-Za-z0-9_-]+)" `)
 
 // linkOf returns the viewing link on a page, or "". A page without one names
 // the files port nowhere.
 func linkOf(t *testing.T, body string) string {
 	t.Helper()
-	m := pictureRe.FindStringSubmatch(body)
+	m := shownRe.FindStringSubmatch(body)
 	if m == nil {
-		if strings.Contains(body, "8443") || strings.Contains(body, "/f/") || strings.Contains(body, "<img") {
-			t.Errorf("a files-port address on a page with no picture: %s", body)
+		if strings.Contains(body, "8443") || strings.Contains(body, "/f/") || strings.Contains(body, "<img") || strings.Contains(body, "<video") || strings.Contains(body, "<audio") {
+			t.Errorf("a files-port address on a page that shows no file: %s", body)
 		}
 		return ""
 	}
@@ -51,7 +50,7 @@ func TestView(t *testing.T) {
 		body := rec.Body.String()
 		link := linkOf(t, body)
 		folder, path, _ := strings.Cut(c.path, "/")
-		if got, ok := e.links.Verify(link); rec.Code != 200 || !ok || got != (viewlink.Target{Folder: folder, Path: path}) {
+		if got, ok := e.links.Verify(link); rec.Code != 200 || !ok || got.Folder != folder || got.Path != path {
 			t.Errorf("%s: %d, a link to %q in %s", c.address, rec.Code, got, body)
 		}
 		for _, want := range []string{
@@ -76,10 +75,47 @@ func TestView(t *testing.T) {
 	}
 }
 
+// TestViewPlayer: every type of video and audio gets the browser's own player,
+// and no script but Shelf's (E02-REQ-24, E02-REQ-07).
+func TestViewPlayer(t *testing.T) {
+	const message = `<p class="notice" id="broken" role="alert" hidden>Your browser cannot play this file. Loading the page again may help.</p>`
+	e := newEnv(t, "")
+	cookie := e.signIn(t, alice)
+	for exts, want := range map[string]struct{ start, end string }{
+		"mp4 m4v mov webm MP4":              {`<video class="player" src="`, `" aria-label="&lt;b&gt;%s" controls playsinline preload="metadata"></video>`},
+		"mp3 m4a aac wav flac ogg oga opus": {`<audio class="player" src="`, `" aria-label="&lt;b&gt;%s" controls preload="metadata"></audio>`},
+	} {
+		for ext := range strings.SplitSeq(exts, " ") {
+			e.files.regular = []string{"media/<b>." + ext}
+			rec := e.do(request{login: alice, cookie: cookie, path: "/view/media/%3Cb%3E." + ext})
+			body := rec.Body.String()
+			link := linkOf(t, body)
+			if got, ok := e.links.Verify(link); rec.Code != 200 || !ok || got.Folder != "media" || got.Path != "<b>."+ext {
+				t.Errorf("%s: %d, a link to %s/%s", ext, rec.Code, got.Folder, got.Path)
+			}
+			if player := want.start + filesOrigin + "/f/" + link + fmt.Sprintf(want.end, "."+ext); !strings.Contains(body, player) || !strings.Contains(body, message) {
+				t.Errorf("%s: no %s, or no message, in %s", ext, player, body)
+			}
+			if strings.Contains(body, "<img") || strings.Contains(body, "cannot show") {
+				t.Errorf("%s: more than a player: %s", ext, body)
+			}
+			if p := pagecheck.Check(body); len(p) > 0 {
+				t.Errorf("%s: page check: %q", ext, p)
+			}
+			if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/shelf.js" defer></script>`) {
+				t.Errorf("%s: a script besides Shelf's own: %s", ext, body)
+			}
+		}
+	}
+	if e.files.open != 0 {
+		t.Errorf("%d files left open", e.files.open)
+	}
+}
+
 func TestViewOtherTypes(t *testing.T) {
 	e := newEnv(t, "")
 	cookie := e.signIn(t, alice)
-	for _, name := range []string{"a.pdf", "film.mkv", "clip.mp4", "song.mp3", "photo.heic", "notes.txt", "page.html", "README"} {
+	for _, name := range []string{"a.pdf", "film.mkv", "photo.heic", "notes.txt", "page.html", "README"} {
 		e.files.regular = []string{"media/" + name}
 		rec := e.do(request{login: alice, cookie: cookie, path: "/view/media/" + name})
 		if body := rec.Body.String(); rec.Code != 200 || linkOf(t, body) != "" || !strings.Contains(body, "Shelf cannot show this type.") {

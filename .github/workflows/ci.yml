@@ -77,6 +77,9 @@ jobs:
       # Random text as a viewing link, and random fields behind a good signature.
       - name: Fuzz the viewing links
         run: go test -run '^$' -fuzz '^FuzzVerify$' -fuzztime 30s ./internal/viewlink
+      # Random text as a Range header, for a file of any size.
+      - name: Fuzz the byte ranges
+        run: go test -run '^$' -fuzz '^FuzzRange$' -fuzztime 30s ./internal/content
       # The Chrome and chromedriver that the runner already has.
       - name: No script in a user's file runs in Chrome
         run: deploy/ci/check-browser.sh

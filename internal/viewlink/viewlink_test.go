@@ -48,11 +48,12 @@ func decode(t *testing.T, link string) []byte {
 
 func TestMintAndVerify(t *testing.T) {
 	f := setup()
-	for _, want := range []Target{
+	for _, x := range [][2]string{
 		{"media", "a.jpg"}, {"media", "2024/trip/ünï code.jpg"}, {"", ""}, {"a b/c", "new\nline"},
 		// Mint does not judge a path, so whoever opens it must.
 		{"media", "../private/x"},
 	} {
+		want := Target{Folder: x[0], Path: x[1], linkID: f.s.Link}
 		link := f.link(t, want.Folder, want.Path)
 		if got, ok := f.Verify(link); !ok || got != want {
 			t.Errorf("%q: %q, %v", want, got, ok)
@@ -299,6 +300,36 @@ func TestEndsWithSession(t *testing.T) {
 	}
 	if f.Links = New(f.store); works(f, link) {
 		t.Error("works with a new key")
+	}
+}
+
+// TestActivity: a verified target keeps its own session alive, up to 12 hours,
+// and tells when it has ended (E02-REQ-28, E02-REQ-29).
+func TestActivity(t *testing.T) {
+	f := setup()
+	target, ok := f.Verify(f.link(t, "media", "a.jpg"))
+	if !ok {
+		t.Fatal("the link is refused")
+	}
+	if f.Activity(Target{Folder: "media", Path: "a.jpg"}) {
+		t.Error("a target that no link gave has an active session")
+	}
+	begin := f.clock
+	for f.clock = begin; f.clock.Sub(begin) < session.AbsoluteLimit; f.clock = f.clock.Add(59 * time.Minute) {
+		if !f.Activity(target) {
+			t.Fatalf("ended after %s", f.clock.Sub(begin))
+		}
+	}
+	if f.Activity(target) {
+		t.Error("active after 12 hours")
+	}
+
+	f = setup()
+	target, _ = f.Verify(f.link(t, "media", "a.jpg"))
+	f.store.Create("alice") // another session of the same login
+	f.store.Resume(f.s.ID, "bob")
+	if f.Activity(target) {
+		t.Error("active after another login ended the session")
 	}
 }
 

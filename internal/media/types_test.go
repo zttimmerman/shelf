@@ -8,17 +8,17 @@ import (
 )
 
 // table is file-types.md of the view-media epic, written out: what a file is
-// sent as, how, and whether the detailed view shows it as a picture.
+// sent as, how, and what the detailed view shows it with.
 var table = map[string]Type{
-	"jpg jpeg": {"image/jpeg", "inline", true}, "png": {"image/png", "inline", true}, "gif": {"image/gif", "inline", true},
-	"webp": {"image/webp", "inline", true}, "avif": {"image/avif", "inline", true}, "bmp": {"image/bmp", "inline", true},
-	"svg":     {"image/svg+xml", "attachment", true},
-	"mp4 m4v": {"video/mp4", "inline", false}, "mov": {"video/quicktime", "inline", false}, "webm": {"video/webm", "inline", false},
-	"mp3": {"audio/mpeg", "inline", false}, "m4a": {"audio/mp4", "inline", false}, "aac": {"audio/aac", "inline", false},
-	"wav": {"audio/wav", "inline", false}, "flac": {"audio/flac", "inline", false}, "ogg oga opus": {"audio/ogg", "inline", false},
+	"jpg jpeg": {"image/jpeg", "inline", "picture"}, "png": {"image/png", "inline", "picture"}, "gif": {"image/gif", "inline", "picture"},
+	"webp": {"image/webp", "inline", "picture"}, "avif": {"image/avif", "inline", "picture"}, "bmp": {"image/bmp", "inline", "picture"},
+	"svg":     {"image/svg+xml", "attachment", "picture"},
+	"mp4 m4v": {"video/mp4", "inline", "video"}, "mov": {"video/quicktime", "inline", "video"}, "webm": {"video/webm", "inline", "video"},
+	"mp3": {"audio/mpeg", "inline", "audio"}, "m4a": {"audio/mp4", "inline", "audio"}, "aac": {"audio/aac", "inline", "audio"},
+	"wav": {"audio/wav", "inline", "audio"}, "flac": {"audio/flac", "inline", "audio"}, "ogg oga opus": {"audio/ogg", "inline", "audio"},
 	// Text is an attachment until its own route exists, and so is all the rest.
-	"txt md rtf log csv tsv json xml yaml yml toml ini conf cfg nfo srt vtt html htm css js sh py go sql": {"application/octet-stream", "attachment", false},
-	"pdf mkv heic ts xhtml svgz mhtml swf exe zip jpg~ jpg\n":                                             {"application/octet-stream", "attachment", false},
+	"txt md rtf log csv tsv json xml yaml yml toml ini conf cfg nfo srt vtt html htm css js sh py go sql": {"application/octet-stream", "attachment", ""},
+	"pdf mkv heic ts xhtml svgz mhtml swf exe zip jpg~ jpg\n":                                             {"application/octet-stream", "attachment", ""},
 }
 
 func TestTypeOf(t *testing.T) {
