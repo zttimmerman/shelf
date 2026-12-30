@@ -33,6 +33,7 @@ An H.264 MKV and an HEVC MKV play and seek on the author's phone and Mac, and HE
 
 - Non-goal: full video conversion and subtitles (post-v1).
 - Saved for this epic: video thumbnails, as a story of their own, through the sandbox and into the thumbnail cache from E02 (author, 2026-12-29).
+- Saved for this epic: one thumbnail decode takes one slot of the shared pool, so thumbnails and playback together stay near 600 MB ([security review](../../review-e02-security-2026-12-29.md#remediation-plan), C1).
 
 ## References
 
