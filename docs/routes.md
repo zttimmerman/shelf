@@ -172,8 +172,8 @@ The kernel's send buffer of a files connection is held at 128 KB. A write that w
 
 **Limits (threat D5).** Go's own decoders read the file inside the Shelf process, under the limits of the [thumbnail decoding ADR](../_bmad-output/initiative-shelf-v1/decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md):
 
-- The header must show that decoding needs at most 180 MB of memory. This is worked out before any image is allocated. It refuses some honest files too, such as a PNG of over about 30 megapixels.
-- The file may be at most 100 MB.
+- The header must show that decoding needs at most 500 MB of memory. This is worked out before any image is allocated. It refuses some honest files too, such as an 8-bit PNG of over about 120 megapixels, or a progressive JPEG with full color of over about 33.
+- The file may be at most 300 MB.
 - Reading the header may take 60 seconds, so that a sleeping disk has time to start.
 - After that, a decode may take 10 seconds. It stops at its next read after that, usually well within a second. If at least half of the 10 seconds went to something other than reading the disk, the file has no thumbnail. Otherwise the disk was too slow.
 - Shelf cannot interrupt a disk read that hangs. Until it ends, no new thumbnail is made; those in the cache still load.

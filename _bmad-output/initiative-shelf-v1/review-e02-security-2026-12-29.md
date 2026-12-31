@@ -165,7 +165,7 @@ All accepted by the author, 2026-12-29.
 | Risk | Why | Revisit |
 |---|---|---|
 | Untrusted JPEG, PNG and GIF files are parsed inside the Shelf process | Memory-safe decoders under hard limits ([ADR](decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)) | When a format is added |
-| Idle memory can reach about 200 MB while one thumbnail is made | It is brief, and only for large images | E03 |
+| Idle memory can reach about 200 MB while one thumbnail is made (about 510 MB since the ADR was amended on 2026-12-30) | It is brief, and only for large images | E03 |
 | No limit on how many files one account streams at once (D2) | In v1 only the author's account signs in | Before a wider release |
 | Shelf cannot style framed text | The price of keeping file contents out of app pages | If the author asks for formatted previews |
 

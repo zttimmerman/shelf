@@ -48,8 +48,8 @@ Making one:
 - **E02-REQ-36 — Clean:** Each thumbnail shall hold none of the original's metadata.
 - **E02-REQ-36 — Response:** The thumbnail route shall send `image/jpeg`, `inline`, with the files-route headers.
 - **E02-REQ-36 — No thumbnail:** IF a file has no thumbnail, THEN the thumbnail route shall answer the same 404.
-- **E02-REQ-37 — Memory:** IF the header shows that a decode would need over 180 MB, THEN Shelf shall refuse it before allocating an image.
-- **E02-REQ-37 — File size:** IF an image file is over 100 MB, THEN Shelf shall not decode it.
+- **E02-REQ-37 — Memory:** IF the header shows that a decode would need over 500 MB, THEN Shelf shall refuse it before allocating an image.
+- **E02-REQ-37 — File size:** IF an image file is over 300 MB, THEN Shelf shall not decode it.
 - **E02-REQ-38 — Time limit:** IF a decode has run for 10 s, THEN Shelf shall stop it at the decoder's next read.
 - **E02-REQ-38 — Client gone:** IF the client leaves, THEN Shelf shall stop its decode or its wait.
 - **E02-REQ-39 — One at a time:** Shelf shall run at most one thumbnail decode at once in the whole process.
@@ -90,7 +90,7 @@ The cache:
 | E02-REQ-34 | Grid chosen, then sort, open a subfolder, open a photo, go back | Grid throughout; rows at an address with no choice | Integration test |
 | E02-REQ-35 | A folder of 500 photos, opened and not scrolled | Requests only near the screen | Browser test |
 | E02-REQ-36 | One photo for each of the eight recorded rotations, one with a location | Upright; 512 pixels or less; no metadata in the bytes | Table test |
-| E02-REQ-37 (D5) | A header claiming 65,535 × 65,535 pixels; the ADR's crafted progressive JPEGs; a file over 100 MB | Refused, with no image allocated | Limit tests |
+| E02-REQ-37 (D5) | A header claiming 65,535 × 65,535 pixels; the ADR's crafted progressive JPEGs; a file over 300 MB | Refused, with no image allocated | Limit tests |
 | E02-REQ-36, 37 (D5) | Random bytes to the rotation parser, and to the size estimate | No panic, no hang | Fuzz tests in CI |
 | E02-REQ-37 (D5) | Normal, progressive and 16-bit files of known size | The estimate is not below the memory measured | Measuring test |
 | E02-REQ-38 (D5) | A reader that never ends; a client that leaves | The decode stops, and the next one starts | Fake-clock test |
@@ -119,8 +119,8 @@ Verify: in the dev stack, a folder of photos shows upright thumbnails as rows an
 
 ## Notes
 
-- High risk: one check beyond the criteria — run the ADR's crafted files against the release build and record its peak memory here. The limit is about 200 MB with nothing playing.
-- The memory limit refuses some honest files, such as a PNG over about 30 MP. They show a placeholder, as the ADR accepts.
+- High risk: one check beyond the criteria — run the ADR's crafted files against the release build and record its peak memory here. The limit is about 510 MB with nothing playing (200 MB before 2026-12-30).
+- The memory limit refuses some honest files, such as an 8-bit PNG over about 120 MP. They show a placeholder, as the ADR accepts.
 - While the cache cannot be written, a failure is not remembered, so the file is tried again. One decode at a time still bounds the cost.
 - The time limit can overrun by under 1 s, because the decoder is only stopped when it reads (the ADR's estimate).
 - Run the filesystem and cache tests with `TMPDIR` on `/data` too (E01 retrospective).
@@ -132,4 +132,5 @@ Verify: in the dev stack, a folder of photos shows upright thumbnails as rows an
   - So a progressive JPEG with full color planes is refused from about 11.7 MP. A normal JPEG of that kind is allowed to about 58 MP.
 - Decision: 2026-12-30 (author) — reported that search results have no thumbnails, so they now show the same pictures as a listing, in rows only.
 - Result: 2026-12-30 (author) — search results show their pictures after the update.
-- Open: the look on the iPhone.
+- Decision: 2026-12-30 (author) — the limits go up, from 180 to 500 MB of memory and from 100 to 300 MB for the file, so that these scans get thumbnails. The results above are from before. The [ADR](../../../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md#amendment-2026-12-30) has the measurements. The key's format version is now 2, so files that were refused are tried again.
+- Open: the look on the iPhone, and at the folder of scans with the new limits.
