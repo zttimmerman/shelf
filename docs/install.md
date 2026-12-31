@@ -14,13 +14,7 @@ In the [Tailscale admin console](https://login.tailscale.com/admin/dns), under *
 
 Unraid pulls the image from GitHub's registry, `ghcr.io/zttimmerman/shelf:edge`. CI publishes it there after a merge to `main`, once every check has passed on that image. It is a pre-release: signed images come with the first release.
 
-While the package is private, the server must sign in to the registry. Make a [classic token](https://github.com/settings/tokens/new?scopes=read:packages) with only the `read:packages` scope. Then, in Unraid's terminal, run this and paste the token as the password:
-
-```sh
-docker login ghcr.io -u zttimmerman
-```
-
-Unraid keeps this sign-in in memory, so it is gone after a reboot. The container still starts, because the image is already on the server, but sign in again before you update it.
+The package is public, so the server needs no sign-in to pull it.
 
 ## 3. Prepare `/config`
 

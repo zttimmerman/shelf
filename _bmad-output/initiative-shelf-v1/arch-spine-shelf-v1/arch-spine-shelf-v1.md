@@ -151,16 +151,16 @@ Accepted by the author, 2026-12-22, after the device test below.
 
 | File | Server time, first 6 s segment | Mac, Chrome 159 | iPhone, Chrome 159 (iOS 27.2), with a master playlist |
 |---|---|---|---|
-| Kingdom S01E01: H.264 1080p, AC3 5.1 converted to AAC | 1.2–2.9 s | First frame 219 ms; 6 seeks, 293–642 ms | First frame 390 ms; seek 334 ms |
-| Law & Order S01E01: HEVC 10-bit 720p, AAC copied | 0.02–0.04 s | First frame 154 ms; 6 seeks, 158–403 ms | First frame 271 ms; 4 seeks, 488–1091 ms |
+| Episode A: H.264 1080p, AC3 5.1 converted to AAC | 1.2–2.9 s | First frame 219 ms; 6 seeks, 293–642 ms | First frame 390 ms; seek 334 ms |
+| Episode B: HEVC 10-bit 720p, AAC copied | 0.02–0.04 s | First frame 154 ms; 6 seeks, 158–403 ms | First frame 271 ms; 4 seeks, 488–1091 ms |
 
 On the Mac, Chrome reports HLS as `maybe` and HEVC and H.264 in MP4 as `probably`. It played both through the browser's own HLS support, with no player library.
 
-**The iPhone needs a master playlist.** Served as a bare media playlist, the iPhone's player (which every iOS browser uses) fetched the same segment up to about 440 times after a seek, and seeks took 9–35 s or never finished. Ruled out one at a time: the network (fetch() on the phone pulled the same segments at 70–196 Mbit/s), the `Content-Security-Policy: sandbox` and `nosniff` headers (removing them changed nothing), the segment layout (ffmpeg's own HLS muxer output failed the same way), and keyframes (every Kingdom segment opens on an IDR). Safari on the Mac seeked the bare playlist in 130 ms, and Apple's sample stream, which has a master playlist, seeked in 29 ms on the same phone. Adding a one-variant master playlist with `BANDWIDTH`, `AVERAGE-BANDWIDTH`, `CODECS`, `RESOLUTION` and `FRAME-RATE` fixed it, with no change to the segments or headers.
+**The iPhone needs a master playlist.** Served as a bare media playlist, the iPhone's player (which every iOS browser uses) fetched the same segment up to about 440 times after a seek, and seeks took 9–35 s or never finished. Ruled out one at a time: the network (fetch() on the phone pulled the same segments at 70–196 Mbit/s), the `Content-Security-Policy: sandbox` and `nosniff` headers (removing them changed nothing), the segment layout (ffmpeg's own HLS muxer output failed the same way), and keyframes (every segment of episode A opens on an IDR). Safari on the Mac seeked the bare playlist in 130 ms, and Apple's sample stream, which has a master playlist, seeked in 29 ms on the same phone. Adding a one-variant master playlist with `BANDWIDTH`, `AVERAGE-BANDWIDTH`, `CODECS`, `RESOLUTION` and `FRAME-RATE` fixed it, with no change to the segments or headers.
 
 So Shelf always serves a master playlist. It computes the codec string from the `avcC`/`hvcC` box and the bandwidth from segment sizes, which it knows from the Cues index and the bitrate before transcoding. `BANDWIDTH` must stay at or above the real peak, so for converted output Shelf estimates high. The INV-05 headers stay on every media response, playlists included; the test showed they do not get in the way.
 
-Law & Order's HEVC segments open on CRA frames (open GOP), not IDR. The iPhone still seeked them in 0.5–1.1 s. That is slower than H.264, but fits Passable.
+Episode B's HEVC segments open on CRA frames (open GOP), not IDR. The iPhone still seeked them in 0.5–1.1 s. That is slower than H.264, but fits Passable.
 
 **Against quick video start (OKR-4):** these are server times, without the network. Copied audio fits Good (3 s). Converted audio fits Passable (5 s), and Good is tight, because the first segment cannot be shorter than the file's keyframe spacing.
 

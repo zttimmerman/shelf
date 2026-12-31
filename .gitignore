@@ -12,3 +12,6 @@ coverage.*
 
 # agent worktrees
 /.claude/worktrees/
+
+# left by the file system when an open file is deleted
+.fuse_hidden*
