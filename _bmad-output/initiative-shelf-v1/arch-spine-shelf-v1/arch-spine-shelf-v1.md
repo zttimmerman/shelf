@@ -270,7 +270,7 @@ Versions checked on 2026-12-21.
 | Limit | Target | Basis |
 |---|---|---|
 | Container image | ≤ 150 MB unpacked | about 98 MB today: Tailscale 79 MB, Shelf 10 MB, Alpine 8 MB. The rest is for the ffmpeg wasm and the HEIC decoder. (Amended by the author, 2026-12-25: the first limit, 60 MB, did not count Tailscale) |
-| Memory, nothing playing | ≤ 100 MB; about 200 MB while one large thumbnail is made | the engine loads on first use and unloads after 10 minutes idle. (Amended by the author, 2026-12-29: [thumbnail decoding ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)) |
+| Memory, nothing playing | ≤ 100 MB; about 510 MB while one very large thumbnail is made | the engine loads on first use and unloads after 10 minutes idle. (Amended by the author, 2026-12-29 and 2026-12-30: [thumbnail decoding ADR](../decision-record-thumbnail-decoding/decision-record-thumbnail-decoding.md)) |
 | Memory, playing | ≤ 600 MB | engine about 170 MB, plus 3 wasm slots of 128 MB |
 | Startup | ≤ 2 s to listeners ready | the wasm compiles in the background: 4.8 s on the first boot, 0.2 s from the cache after that |
 | Direct Go dependencies | ≤ 10 | each one needs an ADR (INV-15) |

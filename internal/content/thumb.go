@@ -26,7 +26,7 @@ type Thumbs interface {
 // and tries the files again that had none: change it with the limits or the
 // output of media.Thumbnail, and with a Go version whose decoders refuse other
 // files than before.
-const thumbFormat = 1
+const thumbFormat = 2
 
 // thumb sends a thumbnail of the link's file. A file that has none gets the same
 // 404 as a bad link.

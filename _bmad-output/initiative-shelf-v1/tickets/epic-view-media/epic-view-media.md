@@ -117,7 +117,7 @@ Thumbnails ([ADR](../../decision-record-thumbnail-decoding/decision-record-thumb
 - **E02-REQ-34 — Rows or grid:** WHEN the account chooses rows or grid, Shelf shall show the listing that way and keep the choice in the address.
 - **E02-REQ-35 — Only near the screen:** The listing shall request only the thumbnails on or near the screen.
 - **E02-REQ-36 — Upright and clean:** Each thumbnail shall be an upright JPEG of at most 512 pixels a side, with none of the original's metadata.
-- **E02-REQ-37 — Refuse before decoding:** IF a decode would need over 180 MB, or the file is over 100 MB, THEN Shelf shall not decode it.
+- **E02-REQ-37 — Refuse before decoding:** IF a decode would need over 500 MB, or the file is over 300 MB, THEN Shelf shall not decode it.
 - **E02-REQ-38 — Time limit:** IF a decode runs for 10 s or its client leaves, THEN Shelf shall stop it.
 - **E02-REQ-39 — One at a time:** Shelf shall run at most one thumbnail decode at once.
 - **E02-REQ-40 — Decoder panic:** IF a decoder panics, THEN Shelf shall count that thumbnail as failed and keep serving.

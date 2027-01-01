@@ -194,7 +194,7 @@ The rows that E01 owns, as of 2026-12-30, with the tests that E02 has added to t
 | I4 | `TestLogsHoldNoSecrets`, `TestNoSecretsAfterSignIn`, `TestProblemsNeverQuoteTheFile` | — |
 | I5 | `TestHomeListsPermittedFolders`, `TestHiddenFolderLooksMissing` | — |
 | D2 | `TestServerLimits`, `TestSlowHeaders`, `TestLargeHeaders`, `TestListLimit`, `TestSearchLimit`. Streams: `TestStuckClient`, `TestSlowClient`, `TestSessionEndsMidResponse` | No cap on sessions per account, on searches at once, on streams at once, or on thumbnail requests that wait their turn, each with an open file (needed before a wider release). If a waiting request declared a body, Shelf does not notice that its client left |
-| D5 | Thumbnails: `TestRefused`, `TestLateAdobe`, `TestEstimate`, `TestInARow`, `TestTimeLimit`, `TestPanic`, `TestThumbQueue`, `TestThumbsCap`; `FuzzHeader` and `FuzzEstimate` for 30 seconds each | Go's decoders run in the Shelf process, not in a sandbox. The limits need no more than about 200 MB. Repackaging and HEIC come with E03 |
+| D5 | Thumbnails: `TestRefused`, `TestLargeScans`, `TestLateAdobe`, `TestEstimate`, `TestInARow`, `TestTimeLimit`, `TestPanic`, `TestThumbQueue`, `TestThumbsCap`; `FuzzHeader` and `FuzzEstimate` for 30 seconds each | Go's decoders run in the Shelf process, not in a sandbox. The limits need no more than about 510 MB. Repackaging and HEIC come with E03 |
 | E1 | `depguard` and `forbidigo`, each proved by a fixture | — |
 | E2 | `check-landlock.sh`; the user, capability and config-owner checks in `check-image.sh` | Unraid 7 has no Landlock, so there `os.Root` is the only boundary |
 | E3 | `TestGrants`, `TestRefusedIdentities` | — |

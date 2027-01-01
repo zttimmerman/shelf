@@ -67,7 +67,7 @@ In Unraid, open **Docker**, click **Add Container** and choose **shelf** under *
   - it does **not** notice one that comes by another path to the same disk, such as `/mnt/cache/appdata/shelf` or `/mnt/disk1/appdata/shelf` when `/config` is `/mnt/user/appdata/shelf`;
   - it does **not** notice a mount deeper inside a folder that shows them, such as one at `/data/media/x`. This includes a folder above appdata if appdata is a filesystem of its own inside it, such as a ZFS dataset: Docker shows that as a mount deeper inside;
   - it does **not** notice a folder that shares its source with a separate mount below `/config`, other than `/config/state`. So do not mount `/config/tailscale` from elsewhere;
-- keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges. If you add a memory limit, leave room: Shelf alone can take about 200 MB for a moment while it makes a thumbnail of a large photo, and Tailscale runs in the same container.
+- keep the **Extra Parameters** (advanced view): they name the device, drop every capability and forbid new privileges. If you add a memory limit, leave room: Shelf alone can take about 500 MB for a moment while it makes a thumbnail of a large photo, and Tailscale runs in the same container.
 
 Click **Apply**, and turn on **Autostart**.
 

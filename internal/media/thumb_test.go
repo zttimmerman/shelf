@@ -437,9 +437,9 @@ func TestRefused(t *testing.T) {
 		"65,535 squared":                      huge(false, yuv420),
 		"65,535 squared, gray":                huge(false, gray),
 		"65,535 squared, progressive":         huge(true, yuv420),
-		"49 MP progressive with 1,000 scans":  crafted{w: 7000, h: 7000, parts: yuv420, progressive: true, scans: 1000}.bytes(),
+		"81 MP progressive with 1,000 scans":  crafted{w: 9000, h: 9000, parts: yuv420, progressive: true, scans: 1000}.bytes(),
 		"256 MP progressive":                  crafted{w: 16000, h: 16000, parts: yuv420, progressive: true}.bytes(),
-		"48 MP PNG":                           rawPNG(8000, 6000, 8, 2, 0, nil),
+		"144 MP PNG":                          rawPNG(12000, 12000, 8, 2, 0, nil),
 		"GIF, 65,535 squared":                 bigGIF,
 		"PNG, 2^31 squared":                   append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x7f\xff\xff\xff\x7f\xff\xff\xff\x10\x06\x00\x00\x01"), make([]byte, 100)...),
 		"PNG, 2^32 wide":                      append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\xff\xff\xff\xff\xff\xff\xff\xff\x10\x06\x00\x00\x01"), make([]byte, 100)...),
@@ -468,7 +468,23 @@ func TestRefused(t *testing.T) {
 	}
 
 	_, err := Thumbnail(t.Context(), iotest.ErrReader(errors.New("it was read")), maxFile+1)
-	wantFailure(t, "a file over 100 MB", err)
+	wantFailure(t, "a file over 300 MB", err)
+}
+
+// TestLargeScans: the limits allow the author's large scans, whose sizes these
+// are (E02-REQ-37).
+func TestLargeScans(t *testing.T) {
+	for name, h := range map[string]header{
+		"110 MP PNG":                        {format: "png", width: 12871, height: 8600, pixel: 4},
+		"22 MP progressive JPEG, all color": {format: "jpeg", width: 6317, height: 3511, parts: yuv444, progressive: true},
+	} {
+		if n := h.estimate(); n > maxMemory || n < maxMemory/2 {
+			t.Errorf("%s: an estimate of %d, want one that is allowed, and large", name, n)
+		}
+	}
+	if size := int64(270_379_209); size > maxFile {
+		t.Error("a file of 270 MB is refused")
+	}
 }
 
 // TestDamaged: the decoder gives up on these.

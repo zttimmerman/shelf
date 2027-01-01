@@ -21,8 +21,8 @@ import (
 // bytes, as everywhere in Shelf. If one that refuses files changes, so must the
 // format version in package content's key, or the old refusals stay.
 const (
-	maxMemory = 180_000_000 // estimated, for one decode
-	maxFile   = 100_000_000
+	maxMemory = 500_000_000 // estimated, for one decode
+	maxFile   = 300_000_000
 	maxTime   = 10 * time.Second
 
 	// maxHeaderTime is for reading the header, which can wake a sleeping disk.
@@ -73,7 +73,7 @@ var (
 // file from its start, of the given size. It is told apart by its contents,
 // since a photo often has another photo type's extension.
 //
-// A decode can take up to 180 MB, so the caller runs one at a time.
+// A decode can take up to 500 MB, so the caller runs one at a time.
 func Thumbnail(ctx context.Context, file io.Reader, size int64) ([]byte, error) {
 	return maker{time.Now, decodeImage}.thumbnail(ctx, file, size)
 }
